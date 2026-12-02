@@ -218,6 +218,12 @@ class Runner:
             self.lock.release()
         self.last = rec
         self._append_history(rec)
+        # After an in-window cycle, keep GitHub Pages fresh if Actions did not start on its own.
+        try:
+            from .pages_fallback import maybe_dispatch
+            maybe_dispatch()
+        except Exception:
+            rlog.exception("PAGES error: unexpected")
 
     def volume(self, reason="daily"):
         from .volume import build_volume
