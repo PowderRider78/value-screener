@@ -1,0 +1,12 @@
+.venv/
+cache/
+state/
+logs/
+output/
+site/
+__pycache__/
+*.pyc
+*.tmp
+*.log
+control_token
+.env

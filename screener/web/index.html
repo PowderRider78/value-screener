@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HLG Value Screener</title>
+<meta name="description" content="S&P 500 value rankings by GICS sector">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Value Screener">
+<style>
+:root{--bg:#0f172a;--panel:#111c33;--panel2:#16233f;--line:#24324f;--text:#e2e8f0;--muted:#94a3b8;--green:#22c55e;--red:#f87171;--amber:#facc15;--blue:#60a5fa;--violet:#c084fc}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{position:sticky;top:0;z-index:5;background:rgba(15,23,42,.96);border-bottom:1px solid var(--line);padding:10px 14px}
+.hrow{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
+h1{font-size:17px;margin:0;font-weight:650}
+.meta{color:var(--muted);font-size:12.5px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--panel2);border:1px solid var(--line)}
+.badge.off{background:#7f1d1d;border-color:#b91c1c;color:#fff}.badge.stale{background:#78350f;border-color:#b45309}
+.badge.ok{color:var(--green)}
+button,select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
+button.primary{background:var(--green);color:#052e16;border-color:var(--green);font-weight:650}
+.tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 14px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tab{white-space:nowrap;border-radius:8px 8px 0 0;border-bottom:none;background:transparent;color:var(--muted)}
+.tab.active{background:var(--panel);color:var(--text);border-color:var(--line)}
+main{padding:0 14px 40px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:0 10px 10px 10px;padding:12px}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;min-width:980px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;position:sticky;top:0;background:var(--panel);cursor:help}
+td.l,th.l{text-align:left}
+tr.top td{background:rgba(34,197,94,.06)}
+tr.top td:first-child{box-shadow:inset 3px 0 var(--green)}
+.rank{display:inline-block;min-width:24px;text-align:center;border-radius:6px;background:var(--panel2);font-weight:700}
+tr.top .rank{background:var(--green);color:#052e16}
+.score{font-weight:700}
+.pos{color:var(--green)}.neg{color:var(--red)}.na{color:#64748b}
+.name{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer}
+.card h3{margin:0 0 4px;font-size:13px;color:var(--muted);font-weight:600}
+.card .big{font-size:20px;font-weight:700}
+.small{font-size:12px;color:var(--muted)}
+.controls{display:none;gap:6px;align-items:center;flex-wrap:wrap}
+#iosBanner{display:none;position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;background:#1e293b;border:1px solid var(--blue);border-radius:12px;padding:12px 40px 12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+#iosBanner .x{position:absolute;right:8px;top:8px;padding:2px 8px}
+.share{display:inline-block;width:16px;height:18px;vertical-align:-3px}
+footer{color:var(--muted);font-size:12px;padding:16px 14px 30px;max-width:1000px}
+/* intro overlay */
+#intro{position:fixed;inset:0;z-index:40;background:rgba(2,6,23,.97);overflow-y:auto;-webkit-overflow-scrolling:touch;display:none;padding:calc(14px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom))}
+#intro.show{display:block}
+.intro-inner{max-width:1150px;margin:0 auto}
+.intro-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.intro-top h2{margin:0;font-size:18px}
+.hero{background:linear-gradient(135deg,#14532d,#0f172a 70%);border:1px solid #166534;border-radius:14px;padding:16px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.hero .lbl{font-size:12px;color:#86efac;text-transform:uppercase;letter-spacing:.06em}
+.hero .sec{font-size:26px;font-weight:750}
+.hero .kpis{display:flex;gap:18px;flex-wrap:wrap}
+.hero .kpi b{display:block;font-size:17px}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.vcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.vcard.lead{border-color:var(--green)}
+.vcard .t{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.vcard .t b{font-size:14px}
+.chg{font-size:12px;font-weight:650}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--muted);align-items:center;flex-wrap:wrap}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.info{position:relative;display:inline-block}
+.info button{border-radius:999px;width:24px;height:24px;padding:0;font-weight:700}
+.info .tip{display:none;position:absolute;right:0;top:30px;width:min(420px,86vw);background:#1e293b;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--text);z-index:50;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+.info.open .tip{display:block}
+.intro-actions{display:flex;gap:8px;justify-content:center;margin:16px 0 4px}
+svg text{fill:var(--muted);font-size:9px}
+@media (max-width:600px){h1{font-size:15px}.hero .sec{font-size:22px}th,td{padding:6px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <div>
+      <h1>HLG Value Screener <span class="small">S&amp;P 500 · top picks by GICS sector</span></h1>
+      <div class="meta">Last updated: <b id="updated">—</b> <span id="netBadge" class="badge ok">Live</span> <span id="schedInfo"></span></div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <div class="controls" id="controls">
+        <button id="btnPause">Pause</button>
+        <select id="selInterval" title="Refresh interval">
+          <option value="1">1 min</option><option value="5">5 min</option><option value="15">15 min</option>
+          <option value="30">30 min</option><option value="60">60 min</option>
+        </select>
+        <button id="btnRefresh" title="Refresh now">↻</button>
+      </div>
+      <button id="btnIntro" title="Sector volume overview">Market volume</button>
+      <button id="btnInstall" class="primary" style="display:none">Install app</button>
+    </div>
+  </div>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<main><div class="panel" id="panel"><p class="meta">Loading rankings…</p></div></main>
+<footer id="foot"></footer>
+
+<div id="iosBanner" role="dialog" aria-label="Install on iPhone">
+  <button class="x" id="iosClose" aria-label="Dismiss">✕</button>
+  <b>Add to Home Screen</b><br>
+  <span class="small" style="color:var(--text)">Tap <svg class="share" viewBox="0 0 16 18" fill="none" stroke="#60a5fa" stroke-width="1.6"><path d="M8 1v11M4.5 4.5 8 1l3.5 3.5M3 7.5H2v9.5h12V7.5h-1"/></svg> <b>Share</b>, then <b>Add to Home Screen</b>. Works in Safari and Brave.</span>
+</div>
+
+<div id="intro" role="dialog" aria-modal="true" aria-label="Sector volume overview">
+  <div class="intro-inner">
+    <div class="intro-top">
+      <div><h2>Sector volume: last 5 trading days</h2><div class="small" id="vAsOf"></div></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="info" id="vInfo"><button aria-label="Methodology">i</button><div class="tip" id="vTip"></div></div>
+        <button id="introSkip">Skip</button>
+      </div>
+    </div>
+    <div id="vHero"></div>
+    <div class="legend" style="margin:6px 0 10px">
+      <span><span class="sw" style="background:var(--blue)"></span>Institutional (est.)</span>
+      <span><span class="sw" style="background:var(--violet)"></span>Retail (est.)</span>
+      <span><span class="sw" style="background:#475569"></span>Split N/A</span>
+      <span>Bars = daily dollar volume; % = 5-day total vs prior 5 days / vs 20-day average</span>
+    </div>
+    <div class="vgrid" id="vGrid"><p class="meta">Loading volume data…</p></div>
+    <div class="intro-actions"><button class="primary" id="introGo">View rankings</button></div>
+  </div>
+</div>
+
+<script>
+const STATIC_SITE = /*__STATIC_SITE__*/false;   // true in the GitHub Pages build: no control API
+const INLINE = /*__INLINE_DATA__*/null;
+const INLINE_VOLUME = /*__INLINE_VOLUME__*/null;
+const ET = 'America/New_York';
+const COLS = [
+  ['sector_rank','#','Composite rank within sector'],
+  ['ticker','Ticker',''],['name','Company',''],
+  ['price','Price','Latest price (Yahoo, may be delayed ~15 min)'],
+  ['composite','Score','Composite 0-100: weighted average of within-sector percentile ranks (100 = best)'],
+  ['trailing_pe','P/E','Trailing P/E (blank = N/A; negative earnings are ranked worst)'],
+  ['forward_pe','Fwd P/E','Forward P/E on next-FY consensus EPS'],
+  ['price_to_book','P/B','Price / book'],['price_to_sales','P/S','Price / trailing-12-month sales'],
+  ['peg','PEG','Trailing PEG ratio'],['dividend_yield','Div %','Dividend yield (0 = no dividend)'],
+  ['fcf_yield','FCF %','Free-cash-flow yield = FCF / market cap'],
+  ['analyst_target','Target','Mean analyst price target (Yahoo)'],
+  ['num_analysts','# An.','Number of analysts'],
+  ['upside_pct','Upside','Implied upside/downside to mean target']];
+let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, lastOkFetch = 0;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const na = '<span class="na">N/A</span>';
+function fmt(v, d=2, suf='') { return (v === null || v === undefined || Number.isNaN(v)) ? na : Number(v).toFixed(d) + suf; }
+function fmtET(iso) {
+  if (!iso) return '—';
+  return new Intl.DateTimeFormat('en-US', {timeZone: ET, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'}).format(new Date(iso)) + ' ET';
+}
+function big(v, prefix='') {
+  if (v === null || v === undefined || Number.isNaN(v)) return 'N/A';
+  const a = Math.abs(v), u = a >= 1e12 ? [1e12,'T'] : a >= 1e9 ? [1e9,'B'] : a >= 1e6 ? [1e6,'M'] : a >= 1e3 ? [1e3,'K'] : [1,''];
+  return prefix + (v / u[0]).toFixed(a >= 1e12 ? 2 : 1) + u[1];
+}
+function pct(v) { return v === null || v === undefined ? na : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`; }
+
+function cell(r, k) {
+  const v = r[k];
+  switch (k) {
+    case 'sector_rank': return `<td><span class="rank">${v ?? '–'}</span></td>`;
+    case 'ticker': return `<td class="l"><b>${esc(v)}</b></td>`;
+    case 'name': return `<td class="l name" title="${esc(v)}">${esc(v)}</td>`;
+    case 'composite': return `<td class="score">${fmt(v, 1)}</td>`;
+    case 'upside_pct': return `<td>${pct(v)}</td>`;
+    case 'dividend_yield': case 'fcf_yield': return `<td>${fmt(v, 2, '%')}</td>`;
+    case 'num_analysts': return `<td>${v ?? na}</td>`;
+    case 'price': case 'analyst_target': return `<td>${v == null ? na : '$' + Number(v).toFixed(2)}</td>`;
+    default: return `<td>${fmt(v, k === 'peg' ? 2 : 1)}</td>`;
+  }
+}
+
+function renderTabs() {
+  const names = ['Overview', ...Object.keys(DATA.sectors)];
+  $('tabs').innerHTML = names.map(n => `<button class="tab ${n === current ? 'active' : ''}" data-s="${esc(n)}">${esc(n)}</button>`).join('');
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { current = b.dataset.s; render(); });
+}
+
+function render() {
+  if (!DATA) return;
+  renderTabs();
+  const top = DATA.top || 5;
+  if (current === 'Overview' || !DATA.sectors[current]) {
+    current = 'Overview';
+    const cards = Object.entries(DATA.sectors).map(([s, rows]) => {
+      const r = rows.find(x => x.sector_rank === 1);
+      if (!r) return '';
+      const rest = rows.filter(x => x.sector_rank > 1 && x.sector_rank <= top).map(x => esc(x.ticker)).join(' · ');
+      return `<div class="card" data-s="${esc(s)}"><h3>${esc(s)}</h3>
+        <div class="big">${esc(r.ticker)} <span class="small">${esc(r.name)}</span></div>
+        <div>Score <b>${fmt(r.composite, 1)}</b> · Upside ${pct(r.upside_pct)} · Fwd P/E ${fmt(r.forward_pe, 1)}</div>
+        <div class="small">Next: ${rest || '—'}</div></div>`;
+    }).join('');
+    $('panel').innerHTML = `<p class="meta">#1 value pick per sector. Tap a card for the full top ${top}.</p><div class="cards">${cards}</div>`;
+    $('panel').querySelectorAll('.card').forEach(c => c.onclick = () => { current = c.dataset.s; render(); });
+    return;
+  }
+  const rows = DATA.sectors[current];
+  const shown = showAll[current] ? rows : rows.filter(r => r.sector_rank && r.sector_rank <= top);
+  $('panel').innerHTML = `
+    <div class="hrow" style="margin-bottom:8px"><div class="meta">${esc(current)}: top ${Math.min(top, rows.length)} of ${rows.length} stocks shown highlighted (ranked by composite score).</div>
+    <button id="toggleAll">${showAll[current] ? 'Show top ' + top : 'Show all ' + rows.length}</button></div>
+    <div class="tablewrap"><table><thead><tr>${COLS.map(([k, l, t]) => `<th class="${['ticker','name'].includes(k) ? 'l' : ''}" title="${esc(t)}">${l}</th>`).join('')}</tr></thead>
+    <tbody>${shown.map(r => `<tr class="${r.sector_rank && r.sector_rank <= top ? 'top' : ''}">${COLS.map(([k]) => cell(r, k)).join('')}</tr>`).join('')}</tbody></table></div>`;
+  $('toggleAll').onclick = () => { showAll[current] = !showAll[current]; render(); };
+}
+
+function renderMeta() {
+  if (!DATA) return;
+  $('updated').textContent = fmtET(DATA.generated_at);
+  const w = Object.entries(DATA.weights || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+  $('foot').innerHTML = `Universe: ${esc(DATA.universe)} · ${DATA.universe_size} tickers · ${DATA.scored} scored · ${DATA.errors_count} fetch errors · run ${DATA.run_seconds}s.
+    Fundamentals/analyst targets cached ${DATA.fundamentals_ttl_hours}h; prices refreshed every cycle.<br>Weights: ${esc(w)}.<br>
+    Data: Yahoo Finance via yfinance (unofficial, delayed). Not financial advice. Blank/N/A = data not available.`;
+  updateNetBadge();
+}
+
+function updateNetBadge() {
+  const b = $('netBadge');
+  const ageMin = DATA ? (Date.now() - new Date(DATA.generated_at).getTime()) / 60000 : 0;
+  const interval = (DATA && DATA.schedule && DATA.schedule.interval_minutes) || 15;
+  if (!navigator.onLine || (lastOkFetch === -1)) { b.className = 'badge off'; b.textContent = 'Offline · showing last fetched rankings'; }
+  else if (DATA && DATA.schedule && DATA.schedule.market_open && ageMin > interval * 2.5) { b.className = 'badge stale'; b.textContent = 'Stale'; }
+  else { b.className = 'badge ok'; b.textContent = 'Live'; }
+}
+
+async function probe() {
+  if (location.protocol === 'file:') return;
+  try { const r = await fetch('rankings.json?probe=' + Date.now(), {cache: 'no-store', method: 'HEAD'}); lastOkFetch = r.ok ? Date.now() : -1; }
+  catch (e) { lastOkFetch = -1; }
+  updateNetBadge();
+}
+
+async function loadData() {
+  if (location.protocol === 'file:') { DATA = INLINE; VOL = INLINE_VOLUME; renderMeta(); render(); renderIntro(); return; }
+  try {
+    const r = await fetch('rankings.json');
+    if (!r.ok) throw new Error(r.status);
+    DATA = await r.json();
+  } catch (e) { if (!DATA) DATA = INLINE; }
+  try { const v = await fetch('volume.json'); if (v.ok) VOL = await v.json(); } catch (e) {}
+  if (!VOL) VOL = INLINE_VOLUME;
+  if (!DATA) { $('panel').innerHTML = '<p class="meta">No rankings yet. Run <code>python -m screener run</code>.</p>'; return; }
+  renderMeta(); render(); renderIntro();
+}
+
+/* ---------- control API (only when served by `python -m screener schedule`) ---------- */
+// Control token: open the app once with ?token=XXXX (from state/control_token); it is kept in localStorage.
+(() => { const u = new URL(location.href), t = u.searchParams.get('token');
+  if (t) { localStorage.setItem('controlToken', t); u.searchParams.delete('token'); history.replaceState(null, '', u.pathname + u.search + u.hash); } })();
+const TOKEN = () => localStorage.getItem('controlToken');
+async function api(path, method='GET') {
+  const headers = method === 'POST' && TOKEN() ? {'X-Control-Token': TOKEN()} : {};
+  const r = await fetch('api/' + path, {method, cache: 'no-store', headers});
+  if (r.status === 401) { localStorage.removeItem('controlToken'); alert('Control token missing or wrong.'); loadStatus(); throw new Error(401); }
+  if (!r.ok) throw new Error(r.status); return r.json(); }
+async function loadStatus() {
+  if (STATIC_SITE) {
+    $('controls').style.display = 'none';
+    $('schedInfo').textContent = '· auto-updates every 15 min, 8:30 AM–5:30 PM ET weekdays';
+    return;
+  }
+  if (location.protocol === 'file:') return;
+  try {
+    const s = await api('status'); hasApi = true; $('controls').style.display = TOKEN() ? 'flex' : 'none';
+    $('btnPause').textContent = s.paused ? 'Resume' : 'Pause';
+    const sel = $('selInterval');
+    if (![...sel.options].some(o => Number(o.value) === Number(s.interval_minutes))) sel.add(new Option(s.interval_minutes + ' min', s.interval_minutes));
+    sel.value = String(s.interval_minutes);
+    const parts = [s.paused ? '⏸ paused' : `every ${s.interval_minutes} min`, s.market_hours_only ? (s.market_open ? 'market open' : 'market closed, waiting for 9:30 ET') : 'any hours'];
+    if (s.running) parts.push('refreshing…');
+    else if (s.next_run && !s.paused) parts.push('next ' + fmtET(s.next_run).replace(/^.*?, \d{4}, /, ''));
+    $('schedInfo').textContent = '· ' + parts.join(' · ');
+  } catch (e) { hasApi = false; $('controls').style.display = 'none'; $('schedInfo').textContent = ''; }
+}
+$('btnPause').onclick = async () => { await api($('btnPause').textContent === 'Pause' ? 'pause' : 'resume', 'POST'); setTimeout(loadStatus, 300); };
+$('selInterval').onchange = async (e) => { await api('interval?minutes=' + e.target.value, 'POST'); setTimeout(loadStatus, 300); };
+$('btnRefresh').onclick = async () => { await api('refresh', 'POST'); setTimeout(loadStatus, 800); };
+
+/* ---------- intro overlay: sector volume ---------- */
+function bars(daily) {
+  const W = 230, H = 64, n = daily.length, bw = W / n - 8;
+  const max = Math.max(...daily.map(d => d.dollars || 0)) || 1;
+  return `<svg viewBox="0 0 ${W} ${H + 12}" width="100%" height="${H + 12}" role="img">` + daily.map((d, i) => {
+    const x = i * (W / n) + 4, h = (d.dollars || 0) / max * H;
+    const day = new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'short', timeZone: 'UTC'});
+    let rects;
+    if (d.retail_dollars_est != null) {
+      const rh = h * d.retail_dollars_est / d.dollars;
+      rects = `<rect x="${x}" y="${H - h}" width="${bw}" height="${h - rh}" fill="#60a5fa" rx="2"><title>${d.date}: $${big(d.dollars)} total, institutional est. $${big(d.institutional_dollars_est)}</title></rect>
+               <rect x="${x}" y="${H - rh}" width="${bw}" height="${rh}" fill="#c084fc"><title>${d.date}: retail est. $${big(d.retail_dollars_est)} (${d.retail_pct_est}% of shares)</title></rect>`;
+    } else rects = `<rect x="${x}" y="${H - h}" width="${bw}" height="${h}" fill="#475569" rx="2"><title>${d.date}: $${big(d.dollars)} (split N/A)</title></rect>`;
+    return rects + `<text x="${x + bw / 2}" y="${H + 10}" text-anchor="middle">${day}</text>`;
+  }).join('') + '</svg>';
+}
+function renderIntro() {
+  if (!VOL || !VOL.sectors) { $('vGrid').innerHTML = '<p class="meta">Volume data N/A (run <code>python -m screener volume</code>).</p>'; $('vHero').innerHTML = ''; return; }
+  const secs = [...VOL.sectors].sort((a, b) => b.dollars_5d - a.dollars_5d);
+  const L = secs[0];
+  const totalD = secs.reduce((s, x) => s + x.dollars_5d, 0);
+  $('vAsOf').textContent = `${VOL.days[0]} to ${VOL.days[VOL.days.length - 1]} · updated ${fmtET(VOL.generated_at)} · FINRA ATS/non-ATS week of ${VOL.finra_week || 'N/A'}`;
+  $('vTip').innerHTML = `<b>How this is computed</b><br>Sector volume = sum of daily share volume and dollar volume (shares × close) of the S&amp;P 500 constituents in each GICS sector (Yahoo). The SPDR sector ETF (XLK…XLRE) volume change is shown as a cross-check.<br><br>
+    <b>Institutional vs retail is an ESTIMATE, not reported data.</b> ${esc(VOL.method)}<br><br>
+    <b>Lag:</b> FINRA daily off-exchange volume posts ~6 PM ET the same day; FINRA's ATS/non-ATS weekly split for Tier 1 stocks is published with a ~2–3 week delay (week used: ${VOL.finra_week || 'N/A'}). Days without a FINRA file show the split as N/A.`;
+  $('vHero').innerHTML = `<div class="hero"><div><div class="lbl">Largest sector by volume (5 days)</div><div class="sec">${esc(L.sector)}</div>
+    <div class="small" style="color:#bbf7d0">${(L.dollars_5d / totalD * 100).toFixed(0)}% of S&amp;P 500 dollar volume${VOL.largest_by_shares !== VOL.largest_by_dollars ? ` · largest by shares: ${esc(VOL.largest_by_shares)}` : ' · also largest by shares'}</div></div>
+    <div class="kpis"><div class="kpi">Dollar volume<b>${big(L.dollars_5d, '$')}</b></div><div class="kpi">Shares<b>${big(L.shares_5d)}</b></div>
+    <div class="kpi">vs prior 5d<b>${pct(L.chg_vs_prior5_pct)}</b></div><div class="kpi">vs 20d avg<b>${pct(L.chg_vs_20d_avg_pct)}</b></div>
+    <div class="kpi">Retail (est.)<b>${L.retail_pct_5d_est == null ? 'N/A' : L.retail_pct_5d_est + '%'}</b></div></div></div>`;
+  $('vGrid').innerHTML = secs.map((s, i) => `<div class="vcard ${i === 0 ? 'lead' : ''}">
+    <div class="t"><b>${esc(s.sector)}</b><span class="small">${big(s.dollars_5d, '$')} · ${big(s.shares_5d)} sh</span></div>
+    ${bars(s.daily)}
+    <div class="t"><span class="chg">5d vs prior 5d ${pct(s.chg_vs_prior5_pct)}</span><span class="chg">vs 20d avg ${pct(s.chg_vs_20d_avg_pct)}</span></div>
+    <div class="small">Inst. ${s.retail_pct_5d_est == null ? 'N/A' : (100 - s.retail_pct_5d_est).toFixed(1) + '%'} · Retail ${s.retail_pct_5d_est == null ? 'N/A' : s.retail_pct_5d_est + '%'} (est., of shares) · ${esc(s.etf)} ${s.etf_chg_vs_prior5_pct == null ? 'N/A' : (s.etf_chg_vs_prior5_pct >= 0 ? '+' : '') + s.etf_chg_vs_prior5_pct + '%'} vs prior 5d</div>
+  </div>`).join('');
+}
+function openIntro() { $('intro').classList.add('show'); document.body.style.overflow = 'hidden'; }
+function closeIntro() { $('intro').classList.remove('show'); document.body.style.overflow = ''; sessionStorage.setItem('introSeen', '1'); }
+$('introSkip').onclick = closeIntro; $('introGo').onclick = closeIntro; $('btnIntro').onclick = openIntro;
+$('vInfo').querySelector('button').onclick = (e) => { e.stopPropagation(); $('vInfo').classList.toggle('open'); };
+document.addEventListener('click', (e) => { if (!$('vInfo').contains(e.target)) $('vInfo').classList.remove('open'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeIntro(); });
+if (!sessionStorage.getItem('introSeen') && !new URLSearchParams(location.search).has('nointro')) openIntro();
+
+/* ---------- install UI ---------- */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+// Every iOS browser (Safari, Brave, Chrome, Firefox) is WebKit and has no install prompt: key on iOS, not on Safari.
+if (isIOS && !isStandalone && !localStorage.getItem('iosBannerDismissed')) $('iosBanner').style.display = 'block';
+$('iosClose').onclick = () => { $('iosBanner').style.display = 'none'; localStorage.setItem('iosBannerDismissed', '1'); };
+// Chromium (Chrome, Edge, Brave on desktop/Android): native install prompt
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; $('btnInstall').style.display = 'inline-block'; });
+$('btnInstall').onclick = async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('btnInstall').style.display = 'none'; };
+window.addEventListener('appinstalled', () => { $('btnInstall').style.display = 'none'; });
+
+/* ---------- service worker + refresh loop ---------- */
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').then(() => console.log('sw registered')).catch(e => console.warn('sw failed', e));
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'data-updated') loadData();
+    if (e.data && e.data.type === 'network-failed') { lastOkFetch = -1; updateNetBadge(); }
+  });
+}
+window.addEventListener('online', () => { probe(); loadData(); });
+window.addEventListener('offline', updateNetBadge);
+loadData().then(probe); loadStatus();
+if (location.protocol === 'file:') setTimeout(() => location.reload(), 5 * 60 * 1000);  // snapshot auto-refresh
+else { setInterval(() => { loadData(); probe(); }, 60 * 1000); setInterval(loadStatus, 15 * 1000); }
+</script>
+</body>
+</html>

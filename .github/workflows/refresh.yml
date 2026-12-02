@@ -1,0 +1,104 @@
+name: Refresh screener and deploy to GitHub Pages
+
+# Cron is UTC. 12:00-22:59 UTC covers 8:30-17:30 America/New_York in both EST (UTC-5) and EDT (UTC-4).
+# scripts/in_window.py then lets only Mon-Fri 08:30-17:30 ET runs through, so DST needs no edits.
+# GitHub may delay scheduled runs by several minutes (or drop some under load); see README.
+on:
+  schedule:
+    - cron: '*/15 12-22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never overlap runs; a running refresh is allowed to finish (one queued run is kept).
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      go: ${{ steps.guard.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ET window guard
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 scripts/in_window.py
+
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.go == 'true'
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Install dependencies
+        if: steps.guard.outputs.go == 'true'
+        run: pip install -r requirements.txt
+
+      # Fundamentals / analyst targets (6 h TTL), FINRA files and the S&P list persist between runs so a
+      # 15-minute run only has to refresh prices. Each run saves a fresh copy; restore-keys picks the newest.
+      - name: Restore data cache
+        if: steps.guard.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            cache
+            output/volume.json
+          key: screener-cache-${{ github.run_id }}
+          restore-keys: |
+            screener-cache-
+
+      - name: Sector volume (first run of the day, last run of the day, or if missing)
+        if: steps.guard.outputs.go == 'true'
+        run: |
+          HHMM=${{ steps.guard.outputs.et_hhmm }}
+          if [ ! -f output/volume.json ] || [ "$HHMM" -lt 0900 ] || [ "$HHMM" -ge 1725 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python -m screener volume || echo "::warning::volume refresh failed; keeping previous volume.json if any"
+          else
+            echo "volume.json fresh enough; skipping"
+          fi
+
+      - name: Refresh rankings (prices every run; fundamentals only when older than 6 h)
+        if: steps.guard.outputs.go == 'true'
+        run: python -m screener run --no-volume
+
+      - name: Quality gate
+        if: steps.guard.outputs.go == 'true'
+        run: |
+          python - <<'PY'
+          import json, sys
+          d = json.load(open("output/rankings.json"))
+          n, scored, errs = d["universe_size"], d["scored"], len(d["errors"])
+          print(f"universe={n} scored={scored} errors={errs} run_seconds={d['run_seconds']} fresh={d['fetched_fresh']} cached={d['from_cache']}")
+          if scored < 0.9 * n:
+              sys.exit(f"only {scored}/{n} scored - not deploying, last good site stays live")
+          PY
+
+      - name: Build static site
+        if: steps.guard.outputs.go == 'true'
+        run: python -m screener build-site --dest site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.guard.outputs.go == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

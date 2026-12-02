@@ -1,0 +1,239 @@
+# HLG Value Screener
+
+Ranks S&P 500 stocks within each of the 11 GICS sectors on value metrics and analyst targets, picks the top 5 per sector, and publishes the results as an installable web app (PWA). It also includes a self-contained HTML snapshot, CSVs, and a console table. It can run once, or continuously every 15 minutes from 8:30 AM to 5:30 PM America/New_York on weekdays.
+
+> **Not financial advice.** Data comes from free, unofficial sources. It may be delayed by about 15 minutes, incomplete, or wrong. Check anything important against a primary source before you rely on it.
+
+## Setup
+
+```bash
+cd value-screener
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+# optional, only needed for the headless PWA test: playwright uses an installed Chrome (channel="chrome")
+# or run `playwright install chromium`
+```
+Requires Python 3.10+ (tested on 3.13). No API keys are needed.
+
+## Run
+
+```bash
+python -m screener run                                  # one-shot, full S&P 500 (~3-4 min cold, seconds when cached)
+python -m screener run --limit-per-sector 5             # quick run: 5 names per sector
+python -m screener run --sectors "Technology,Energy" --top 10
+python -m screener run --weights "forward_pe=2,upside_pct=2,dividend_yield=0"   # or --weights weights.json
+python -m screener run --universe my_list.csv           # CSV with columns ticker,sector[,name]
+python -m screener run --universe "AAPL,XOM,JPM"        # S&P tickers (sector looked up)
+python -m screener run --force                          # ignore the fundamentals cache
+python -m screener volume                               # refresh only the sector-volume overlay data
+```
+
+Outputs go to `output/`:
+
+| File | What it is |
+|---|---|
+| `index.html` | The PWA shell. It renders `rankings.json` and `volume.json`. Serve it over HTTP. |
+| `dashboard.html` | A self-contained snapshot with the data inlined. It opens straight from disk (`file://`) and reloads itself every 5 minutes. |
+| `rankings.json` | All scored stocks, grouped by sector, plus run metadata. |
+| `volume.json` | Data for the sector-volume overlay. |
+| `rankings_top.csv` | The top N per sector. |
+| `rankings_all.csv` | The full ranked universe. |
+| `history.json` | The last 200 scheduler refreshes. |
+
+## Continuous mode (scheduler + web app)
+
+```bash
+python -m screener schedule                       # every 15 min, 8:30 AM–5:30 PM ET weekdays, serves http://127.0.0.1:8765/
+python -m screener schedule --interval 30 --start 08:30 --end 17:30
+python -m screener schedule --interval 5 --any-hours --port 8080
+python -m screener schedule --no-serve            # scheduler only
+```
+
+Default schedule: 8:30, 8:45, 9:00, … 5:30 PM ET, Monday–Friday (37 runs a day). The start, end and interval are configurable (`--start`, `--end`, `--interval`, or the control file / API). Times are clock-aligned, not “every N minutes from whenever the process started.” `--any-hours` refreshes around the clock at the same interval and alignment. Exchange holidays are not modelled.
+
+What each cycle does:
+- Re-fetches prices for the whole universe, using one batched Yahoo request per 100 tickers.
+- Re-fetches any fundamentals or analyst targets older than `--fundamentals-ttl`. The default is 6 hours.
+- Recomputes the scores and re-ranks the top 5 per sector.
+- Rewrites `rankings.json`, `dashboard.html`, and the CSVs atomically (temp file + `os.replace`).
+
+Other scheduled behavior:
+- **Sector volume** refreshes daily at 18:30 ET on weekdays (`--volume-cron`), after FINRA posts its daily file. It also refreshes at startup if the data is more than 20 hours old.
+- **Startup:** one refresh runs immediately, even outside market hours, so the dashboard is never empty.
+- **Exchange holidays** are not modelled. On a holiday the scheduler simply re-fetches unchanged prices.
+
+### Controls (pause, resume, interval)
+The running scheduler checks `state/control.json` every 5 seconds. You can change it in any of three ways:
+
+```bash
+python -m screener control status
+python -m screener control pause            # or: resume
+python -m screener control interval 15      # minutes (live reschedule; default 15)
+python -m screener control start 08:30      # window start, ET
+python -m screener control end 17:30        # last run of the day, ET
+python -m screener control any-hours        # or: market-hours
+python -m screener control run-now
+```
+
+You can also call the HTTP API. `GET /api/status` is read-only and open. **Every `POST` needs the control token** in the `X-Control-Token` header. The token is generated on first start in `state/control_token` (mode 600), or you can set it with the `SCREENER_CONTROL_TOKEN` environment variable. The token matters because a tunnel makes the API public:
+
+```bash
+T=$(cat state/control_token)
+curl localhost:8765/api/status
+curl -X POST -H "X-Control-Token: $T" localhost:8765/api/pause      # /api/resume, /api/refresh
+curl -X POST -H "X-Control-Token: $T" "localhost:8765/api/interval?minutes=15"
+curl -X POST -H "X-Control-Token: $T" "localhost:8765/api/window?start=08:30&end=17:30"
+curl -X POST -H "X-Control-Token: $T" "localhost:8765/api/market_hours?only=0"
+```
+
+The third option is the app itself. Open it once as `https://<host>/index.html?token=<token>`. The app stores the token in that browser's localStorage, removes it from the URL, and then shows Pause/Resume, an interval picker, and a refresh-now button in the header. Without the token, visitors see the rankings but no controls, and any POST gets a 401.
+
+**Background start or restart:** `./start.sh`, or `./start.sh --tunnel` to also start a Cloudflare quick tunnel. Quick-tunnel URLs change every time the tunnel restarts.
+
+### Logs and history
+Each cycle appends a line to `logs/refresh.log` (rotating, 2 MB × 5). The line includes the ET timestamp, the reason, the duration, tickers fetched, fresh vs cached counts, the number scored, and errors (with the failing tickers). Skips (paused or market closed) and control changes are logged too. The full history is kept in `state/history.jsonl`, and the last 200 entries are mirrored to `output/history.json`.
+
+### Cron alternative (no long-running process)
+Run one-shot refreshes from cron and serve `output/` with any static server. The machine's timezone must be ET, or use `CRON_TZ=America/New_York` where supported.
+```cron
+CRON_TZ=America/New_York
+*/15 8-17 * * 1-5  cd /path/value-screener && .venv/bin/python -m screener run --no-volume >> logs/cron.log 2>&1
+30 18 * * 1-5      cd /path/value-screener && .venv/bin/python -m screener volume >> logs/cron.log 2>&1
+```
+The first line runs every 15 minutes from 8:00 to 17:45 ET; to match the 8:30–17:30 window exactly, use these three lines instead: `30,45 8 * * 1-5`, `*/15 9-16 * * 1-5`, `0,15,30 17 * * 1-5`. Start the static server with `python -m screener serve`.
+
+## Live site (GitHub Pages, always on)
+
+- **Live app:** https://powderrider78.github.io/value-screener/ (works in Brave, Chrome, Safari; on iPhone use Share → Add to Home Screen)
+- **Repo:** https://github.com/PowderRider78/value-screener
+- **Schedule:** a GitHub Actions workflow (`.github/workflows/refresh.yml`) refreshes the rankings **every 15 minutes, 8:30 AM–5:30 PM America/New_York, Monday–Friday**, then redeploys the site. It does not depend on any computer being on.
+  - The cron is `*/15 12-22 * * 1-5` (UTC), which covers the window in both EST and EDT. `scripts/in_window.py` then lets only runs inside 8:30–17:30 ET through, so daylight-saving changes need no edits. Runs triggered by hand (workflow_dispatch) skip that check.
+  - Runs never overlap (`concurrency` group, `cancel-in-progress: false`). The slow-changing data (fundamentals, analyst targets, FINRA files) is kept with `actions/cache`, so a 15-minute run mostly just refreshes prices and stays polite to Yahoo. Sector volume refreshes on the first run of the morning and the last run of the evening.
+  - **GitHub does not guarantee scheduled runs on time.** Expect delays of a few minutes, sometimes 10–30 under load, and occasionally a skipped run. The “Last updated” time on the page is the truth. Scheduled workflows are also paused by GitHub after 60 days without repository activity.
+  - A quality gate (at least 90% of tickers scored) stops a bad Yahoo response from replacing the last good site.
+  - Pages caches files for up to ~10 minutes at its CDN; the app's service worker adds a cache-buster so open apps pick up new data within about a minute of it going live.
+- **Manual refresh:** GitHub repo → **Actions** → “Refresh screener and deploy to GitHub Pages” → **Run workflow**. Or `gh workflow run refresh.yml -R PowderRider78/value-screener`.
+- **Hidden in the static version:** the Pause/Resume, interval picker and Refresh-now controls, because Pages has no backend to receive them. Everything else is the same: sector tabs, composite ranks, analyst targets and upside, the volume intro overlay, offline mode, and the install banners.
+- **Build locally:** `python -m screener run --no-volume && python -m screener build-site --dest site` produces the same static folder.
+
+## Methodology and scoring
+
+**Universe:** the S&P 500 constituents and their GICS sectors, scraped from Wikipedia and cached for 24 hours. Two sectors are renamed: "Information Technology" becomes Technology and "Health Care" becomes Healthcare. Use `--universe` to supply your own list.
+
+**Metrics.** Each stock gets these per-stock metrics, all from Yahoo via `yfinance` `Ticker.info`:
+
+| Metric | Better | Source / definition |
+|---|---|---|
+| Trailing P/E | lower | `trailingPE` |
+| Forward P/E | lower | `forwardPE` (next-fiscal-year consensus EPS) |
+| P/B | lower | `priceToBook` |
+| P/S | lower | `priceToSalesTrailing12Months` |
+| PEG | lower | `trailingPegRatio` (falls back to `pegRatio`) |
+| Dividend yield | higher | `dividendYield` (%). If missing, the stock pays no dividend, so it's set to 0%. |
+| FCF yield | higher | `freeCashflow / marketCap` (%) |
+| Implied upside | higher | `targetMeanPrice / price − 1`, where the target is the mean analyst price target |
+
+**Composite score:**
+1. Each metric is turned into a **percentile rank within the sector** (0–100, where 100 is best). Multiples are ranked ascending and yields and upside descending.
+2. **Negative or zero earnings** (EPS ≤ 0, or a non-positive P/E or PEG) score **0** on that metric. They are not treated as missing, which would flatter loss-makers.
+3. **Missing data** (for example, banks have no P/S or FCF) is excluded, and the remaining weights are renormalized. A stock whose available metrics cover less than 50% of the total weight is left unranked.
+4. Composite = the weighted average of the percentiles. Default weights:
+   - `forward_pe` 1.5, `fcf_yield` 1.5, `upside_pct` 1.5
+   - `trailing_pe` 1, `price_to_book` 1, `price_to_sales` 1, `peg` 1
+   - `dividend_yield` 0.75
+   - Override them with `--weights`.
+5. Stocks are ranked by composite within each sector. The top N (default 5) are highlighted.
+
+**Fresh price, cached fundamentals:** fundamentals are cached, but prices refresh every cycle. Price-based ratios are rescaled by `fresh price / price when fundamentals were fetched`, so P/E and the yields stay consistent with the live price.
+
+## Intro overlay: sector volume and institutional vs retail (estimate)
+
+The overlay appears on each app launch. Dismiss it with **Skip** or **View rankings**, and reopen it with **Market volume** in the header. Add `?nointro` to the URL to suppress it. It contains:
+1. **A headline card** for the largest sector by 5-day dollar volume. It shows the sector's share of S&P dollar volume, its share volume, % change vs the prior 5 days and vs the 20-day average, and the estimated retail share.
+2. **11 sector cards** with daily bars for the last 5 trading days, stacked into institutional (est.) and retail (est.), plus % changes and the SPDR ETF cross-check.
+3. **An ⓘ tooltip** that explains the methodology, its limitations, and the data lag.
+
+Sector volume is the sum of constituent daily share volume, and dollar volume is shares × close. Both come from Yahoo. The SPDR ETF volume (XLK, XLV, XLF, XLE, XLY, XLP, XLI, XLB, XLC, XLU, XLRE) is shown as a cross-check. Note that the ETFs' own trading volume behaves differently from the sum of their constituents.
+
+**Institutional vs retail is an ESTIMATE.** No free source reports it. The estimate is built like this:
+- `retail_est = FINRA daily off-exchange volume × non-ATS share of off-exchange volume`. The non-ATS share comes from FINRA OTC Transparency (latest available week, NMS Tier 1).
+- `institutional_est = consolidated volume − retail_est`
+
+The inputs:
+- FINRA Reg SHO daily files (`cdn.finra.org/equity/regsho/daily/CNMSshvolYYYYMMDD.txt`). `TotalVolume` is the volume reported to FINRA trade reporting facilities, which is off-exchange. Each file is posted around 6 PM ET the same day.
+- FINRA OTC Transparency weekly ATS / non-ATS by symbol (`api.finra.org`, public, no key). Tier 1 is **published 2–3 weeks late**, so the split ratio lags.
+
+Limitations:
+- Retail wholesaler (internalized) flow concentrates in non-ATS off-exchange volume, but that bucket also holds institutional single-dealer and block trades. Read retail as an **upper-bound proxy**.
+- Any retail flow on exchanges counts as "institutional."
+- If a FINRA file is unavailable, that day's split shows **N/A**. Nothing is imputed.
+
+## Web app (PWA)
+
+The server is `python -m screener schedule` (or `serve`). It serves `output/` with these pieces:
+- **Manifest:** `manifest.webmanifest`, with name, short_name, start_url, scope, `display: standalone`, theme and background colors, and icons. The icons are real PNGs generated by Pillow: 192, 512 (also maskable), and the 180 px `apple-touch-icon`.
+- **iOS meta tags:** `apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`, `apple-touch-icon`, and the title.
+- **Service worker (`sw.js`):**
+  - Precaches the shell.
+  - Serves `rankings.json`, `volume.json`, and `history.json` **stale-while-revalidate**. When the background fetch brings new data, it tells the page to re-render.
+  - Navigations are network-first with a fallback to the cached shell, so when offline the app shows the **last fetched rankings and overlay** with their "Last updated" time and an **Offline** badge.
+  - The page polls every 60 seconds, so each 15-minute scheduler cycle appears without a reload.
+- **Install UI:**
+  - On Chromium browsers (Chrome, Edge, and **Brave on desktop and Android**), the page catches `beforeinstallprompt` and shows an **Install app** button.
+  - On iOS there's no install prompt in any browser. The page detects iOS (including iPadOS) when it isn't already running standalone, **whatever the browser** (Safari, Brave, and Chrome on iOS are all WebKit). It then shows a dismissible banner: "tap Share, then Add to Home Screen."
+
+### Installing on iPhone (Safari or Brave)
+iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost` as the only exception. One-time steps:
+1. **Host it over HTTPS.** Pick one:
+   - **Cloudflare Tunnel:** `cloudflared tunnel --url http://localhost:8765` gives an `https://….trycloudflare.com` URL.
+   - **ngrok:** `ngrok http 8765`
+   - **Tailscale Funnel:** `tailscale funnel 8765`. This is a public HTTPS URL. With `tailscale serve`, it's reachable only on your tailnet.
+   - **Static hosting:** sync `output/` to GitHub Pages, Netlify, Cloudflare Pages, or S3+CloudFront after each run. You lose the control API, but rankings still update whenever you sync.
+
+   The tunnel options make the dashboard reachable by anyone with the URL. The control API only accepts what's listed above, but if you don't want others pausing it, keep the tunnel private (Tailscale serve) or use static hosting.
+2. On the iPhone, **open the HTTPS link** in Safari or Brave.
+3. Tap **Share**: the square with an up-arrow, in the toolbar in Safari or in the address-bar menu in Brave. Then tap **Add to Home Screen**, then **Add**.
+4. **Launch it from the new home-screen icon.** It opens full-screen (standalone), and after the first load it works offline with the last rankings.
+
+## Data sources, keys and rate limits
+
+| Source | Used for | Key | Limits / notes |
+|---|---|---|---|
+| Yahoo Finance via `yfinance` | fundamentals, analyst mean target, prices, daily volume | none | Unofficial. `yfinance` handles the cookie/crumb that raw `quoteSummary` requires (it returns 401 without one). Undocumented throttling, so HTTP 429 is possible if you go too fast. This app caps per-ticker calls at **3 per second** with 3 worker threads and retries with exponential backoff. If a fetch fails, it falls back to stale cache. Prices are batched at 100 tickers per request, and tickers that drop out of a batch are retried once. |
+| Wikipedia S&P 500 list | universe and GICS sector | none | Cached for 24 hours |
+| FINRA Reg SHO daily files | off-exchange daily volume | none | Posted around 6 PM ET; cached on disk |
+| FINRA OTC Transparency API | weekly ATS/non-ATS split | none (public datasets) | 2–3 week lag for Tier 1; cached per week |
+| Finnhub (optional fallback) | P/E, P/B, P/S, dividend, FCF when Yahoo fails | `FINNHUB_API_KEY` env var (free) | Free tier is **60 calls per minute**. Price targets are premium on Finnhub, so the fallback leaves targets blank. *Untested here (no key).* |
+
+**Rate budget:** a full S&P 500 cycle every 15 minutes is about 6 batched price requests. Fundamentals are re-fetched only once their 6-hour TTL expires, which is about 500 calls spread across one cycle every 6 hours. That's roughly 2.5–3 minutes at 3 per second. The volume job runs once a day: about 6 Yahoo batches, 5 FINRA files, and 2 FINRA API pages.
+
+## Caveats
+- Yahoo data is delayed and sometimes stale or inconsistent, for example a P/E based on an odd EPS period. Values that aren't available are shown as N/A or left blank, never filled in.
+- Financials and REITs often lack P/S, FCF, or a meaningful P/B. Their scores rest on fewer metrics, and the `coverage` column in the CSV shows how many.
+- Alphabet's two share classes (GOOG and GOOGL) are both S&P constituents and are ranked separately.
+- Value screens favor cheap stocks. Cheap can mean a value trap.
+- The institutional/retail split is a rough estimate (see above).
+
+## Tests
+```bash
+python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler
+python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
+```
+Screenshots are saved to `output/screenshots/`.
+
+## Layout
+```
+screener/
+  __main__.py   CLI (run | schedule | serve | volume | control)
+  config.py     sectors, metrics, default weights, TTLs, rate limits
+  universe.py   S&P 500 / CSV / ticker-list universe
+  data.py       yfinance fetch, cache, rate limit, retries, Finnhub fallback
+  scoring.py    metric derivation + within-sector percentile composite
+  volume.py     sector volume + FINRA-based institutional/retail estimate
+  output.py     CSV / JSON / console / HTML snapshot / PWA assets
+  scheduler.py  APScheduler loop, control file, refresh log + history
+  server.py     static server + control API
+  icons.py      PNG icon generation
+  web/          index.html (shell + overlay), sw.js, manifest.webmanifest
+tests/pwa_check.py
+```

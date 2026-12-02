@@ -1,0 +1,105 @@
+"""Defaults and configuration."""
+from pathlib import Path
+import json
+
+ROOT = Path(__file__).resolve().parent.parent
+CACHE_DIR = ROOT / "cache"
+OUTPUT_DIR = ROOT / "output"
+LOG_DIR = ROOT / "logs"
+STATE_DIR = ROOT / "state"
+CONTROL_FILE = STATE_DIR / "control.json"
+HISTORY_FILE = STATE_DIR / "history.jsonl"
+
+TZ = "America/New_York"
+
+# Wikipedia GICS name -> display name requested by Matt
+SECTOR_MAP = {
+    "Information Technology": "Technology",
+    "Health Care": "Healthcare",
+    "Financials": "Financials",
+    "Energy": "Energy",
+    "Consumer Discretionary": "Consumer Discretionary",
+    "Consumer Staples": "Consumer Staples",
+    "Industrials": "Industrials",
+    "Materials": "Materials",
+    "Communication Services": "Communication Services",
+    "Utilities": "Utilities",
+    "Real Estate": "Real Estate",
+}
+SECTORS = list(SECTOR_MAP.values())
+
+# Metric -> direction ("low" = lower is better, "high" = higher is better)
+METRICS = {
+    "trailing_pe": "low",
+    "forward_pe": "low",
+    "price_to_book": "low",
+    "price_to_sales": "low",
+    "peg": "low",
+    "dividend_yield": "high",
+    "fcf_yield": "high",
+    "upside_pct": "high",
+}
+
+DEFAULT_WEIGHTS = {
+    "trailing_pe": 1.0,
+    "forward_pe": 1.5,
+    "price_to_book": 1.0,
+    "price_to_sales": 1.0,
+    "peg": 1.0,
+    "dividend_yield": 0.75,
+    "fcf_yield": 1.5,
+    "upside_pct": 1.5,
+}
+
+# A stock must have metrics covering at least this share of total weight to be ranked
+MIN_WEIGHT_COVERAGE = 0.5
+
+FUNDAMENTALS_TTL_HOURS = 6.0     # analyst targets + fundamentals (slow-changing)
+UNIVERSE_TTL_HOURS = 24.0
+REQUESTS_PER_SECOND = 3.0        # polite cap on Yahoo per-ticker calls
+MAX_WORKERS = 3
+RETRIES = 3
+
+# Default refresh window: 8:30 AM through 5:30 PM ET weekdays, every 15 minutes, clock-aligned
+# (8:30, 8:45, ... 17:30 = 37 runs/day). Start, end and interval are configurable.
+DEFAULT_WINDOW_START = "08:30"
+DEFAULT_WINDOW_END = "17:30"
+DEFAULT_INTERVAL_MINUTES = 15
+
+DEFAULT_CONTROL = {
+    "paused": False,
+    "interval_minutes": DEFAULT_INTERVAL_MINUTES,
+    "window_start": DEFAULT_WINDOW_START,
+    "window_end": DEFAULT_WINDOW_END,
+    "market_hours_only": True,
+    "run_now": False,
+}
+
+
+def parse_hhmm(s):
+    """Parse HH:MM or H:MM as minutes from midnight."""
+    parts = str(s).strip().split(":")
+    if len(parts) != 2:
+        raise ValueError(f"expected HH:MM, got {s!r}")
+    h, m = int(parts[0]), int(parts[1])
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise ValueError(f"invalid time {s!r}")
+    return h * 60 + m
+
+
+def parse_weights(spec):
+    """Parse 'forward_pe=2,upside_pct=1' or a path to a JSON file."""
+    w = dict(DEFAULT_WEIGHTS)
+    if not spec:
+        return w
+    p = Path(spec)
+    if p.exists():
+        w.update({k: float(v) for k, v in json.loads(p.read_text()).items()})
+    else:
+        for part in spec.split(","):
+            k, v = part.split("=")
+            k = k.strip()
+            if k not in METRICS:
+                raise SystemExit(f"Unknown weight '{k}'. Valid: {', '.join(METRICS)}")
+            w[k] = float(v)
+    return w
