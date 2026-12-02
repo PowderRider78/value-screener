@@ -129,6 +129,16 @@ Two donut charts sit side by side (stacked on a phone) with the same color per s
 
 Hover or tap a slice or legend row to see its % and $ amount. Both charts re-render on every refresh.
 
+## Buying vs selling (estimate) on the market volume page
+
+Nobody publishes buy volume vs sell volume (every trade has a buyer and a seller), so `screener/flow.py` estimates buying/selling **pressure** from price direction, using free Yahoo 5-minute bars:
+
+- **Method (tick rule on 5-minute bars):** a bar whose close is above the previous bar's close counts its dollars (volume x close) as buy-side, below as sell-side, unchanged splits 50/50; the first bar of a session is compared with its own open. Per stock and day the buy fraction is applied to that stock's consolidated daily dollar volume, so buy $ + sell $ = the dollar volume shown everywhere else (Yahoo's 5-minute bars hold only ~55-70% of the day's volume, which is why the fraction, not the raw bar volume, is used). Sectors are sums of their constituents. Net flow = buy $ - sell $.
+- **Why the tick rule and not close-location value:** it is the standard up-volume/down-volume measure and is easy to explain. A close-location-value (Chaikin money-flow style) version is computed as a cross-check (`net_dollars_5d_clv_est` in `volume.json`) and the sector ETF is run through the same method (`etf_net_dollars_5d_est`). The two methods can disagree, especially in large-cap tech, so read the sign and rank, not the exact dollars (for the 5 days ending 2026-12-01 the tick rule and CLV agreed on direction in 8 of 11 sectors, and the tick rule agreed with the sector ETF in 9 of 11; Technology was -$2.5B on the tick rule but about -$50B on CLV).
+- **Cadence:** complete trading days only, the same 5 days as the dollar-volume chart. Per-day buy fractions are cached in `cache/volume/flow_YYYYMMDD.json` and never re-downloaded, so a normal run only fetches 5-minute bars when a new trading day appeared (~15 s for ~514 symbols in batches of 100). It is part of the volume job (first run of the day, last run of the day, manual runs; 18:30 ET on the box scheduler), not of every 15-minute price refresh. Yahoo keeps ~60 days of 5-minute bars.
+- **UI:** the left donut splits each sector slice into a solid sub-slice (buying) and a hatched sub-slice (selling) in the sector's own color, with buy $, sell $, net $ and buy % in the legend and tooltips. Sector cards stack daily buy (solid) and sell (hatched) bars with a 5-day net-flow arrow, with a toggle back to the institutional/retail view. A diverging "Net flow ranking" chart sorts sectors by 5-day net $ (green = net buying pressure, red = net selling pressure).
+- **Limits:** price direction is not who initiated each trade, institutions slice orders, and this is not actual net investment or money moving in or out of a sector.
+
 ## Methodology and scoring
 
 **Universe:** the S&P 500 constituents and their GICS sectors, scraped from Wikipedia and cached for 24 hours. Two sectors are renamed: "Information Technology" becomes Technology and "Health Care" becomes Healthcare. Use `--universe` to supply your own list.

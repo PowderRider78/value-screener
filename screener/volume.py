@@ -21,6 +21,7 @@ import requests
 import yfinance as yf
 from .config import CACHE_DIR, OUTPUT_DIR, SECTORS
 from .universe import load_universe
+from . import flow as flowmod
 from .util import atomic_write, atomic_write_json, now_et
 
 log = logging.getLogger("screener")
@@ -117,6 +118,41 @@ def _finra_weekly_split(today):
     return None, {}
 
 
+def _flow_row(fr, DV, cols, d, dollars_total):
+    """Buy/sell/net $ estimate for the given columns on day d from per-ticker buy fractions (tick rule + CLV cross-check)."""
+    empty = dict(buy_dollars_est=None, sell_dollars_est=None, net_dollars_est=None, buy_pct_est=None,
+                 net_dollars_clv_est=None, flow_covered_pct=None)
+    if not fr:
+        return empty
+    buy = tot = clv_buy = 0.0
+    for t in cols:
+        f = fr.get(t)
+        if f is None or t not in DV.columns:
+            continue
+        dv = DV.at[d, t]
+        if pd.isna(dv) or dv <= 0:
+            continue
+        buy += dv * f[0]; clv_buy += dv * f[1]; tot += dv
+    if tot <= 0:
+        return empty
+    return dict(buy_dollars_est=buy, sell_dollars_est=tot - buy, net_dollars_est=2 * buy - tot,
+                buy_pct_est=round(buy / tot * 100, 1), net_dollars_clv_est=2 * clv_buy - tot,
+                flow_covered_pct=round(tot / dollars_total * 100, 1) if dollars_total else None)
+
+
+def _flow_total(daily):
+    ds = [r for r in daily if r.get("buy_dollars_est") is not None]
+    if not ds:
+        return dict(buy_dollars_5d_est=None, sell_dollars_5d_est=None, net_dollars_5d_est=None, buy_pct_5d_est=None,
+                    net_dollars_5d_clv_est=None, flow_covered_pct=None)
+    b = sum(r["buy_dollars_est"] for r in ds); sl = sum(r["sell_dollars_est"] for r in ds)
+    cov = [r["flow_covered_pct"] for r in ds if r.get("flow_covered_pct") is not None]
+    return dict(buy_dollars_5d_est=b, sell_dollars_5d_est=sl, net_dollars_5d_est=b - sl,
+                buy_pct_5d_est=round(b / (b + sl) * 100, 1),
+                net_dollars_5d_clv_est=sum(r["net_dollars_clv_est"] for r in ds),
+                flow_covered_pct=round(sum(cov) / len(cov), 1) if cov else None)
+
+
 def build_volume(universe_spec="sp500", days=5, out=OUTPUT_DIR):
     t0 = time.time()
     uni = load_universe(universe_spec)
@@ -135,6 +171,11 @@ def build_volume(universe_spec="sp500", days=5, out=OUTPUT_DIR):
 
     wk, nonats = _finra_weekly_split(now.date())
     finra = {d: _finra_daily(d) for d in last5}
+    try:
+        FR = flowmod.flow_fractions(list(V.columns), last5)
+    except Exception as e:          # buy/sell is an add-on: never break the volume job
+        log.warning("buy/sell flow estimate failed: %s", e)
+        FR = {}
 
     sectors = []
     for s in SECTORS:
@@ -166,6 +207,7 @@ def build_volume(universe_spec="sp500", days=5, out=OUTPUT_DIR):
             else:
                 row.update(retail_pct_est=None, retail_shares_est=None, institutional_shares_est=None,
                            retail_dollars_est=None, institutional_dollars_est=None, offexchange_pct=None)
+            row.update(_flow_row(FR.get(d), DV, cols, d, row["dollars"]))
             daily.append(row)
         tot5 = sum(r["shares"] for r in daily)
         dtot5 = sum(r["dollars"] for r in daily)
@@ -174,12 +216,17 @@ def build_volume(universe_spec="sp500", days=5, out=OUTPUT_DIR):
         rets = [r["retail_shares_est"] for r in daily if r["retail_shares_est"] is not None]
         etf = SECTOR_ETFS[s]
         etf_v = V[etf] if etf in V.columns else None
+        fl = _flow_total(daily)
+        etf_daily = [_flow_row(FR.get(d), DV, [etf], d, float(DV.at[d, etf]) if etf in DV.columns and not pd.isna(DV.at[d, etf]) else 0.0) for d in last5]
+        efl = _flow_total(etf_daily)
         sectors.append({
             "sector": s, "constituents": len(cols), "daily": daily,
             "shares_5d": tot5, "dollars_5d": dtot5,
             "chg_vs_prior5_pct": round((tot5 / p5 - 1) * 100, 1) if p5 else None,
             "chg_vs_20d_avg_pct": round((tot5 / days / avg20 - 1) * 100, 1) if avg20 else None,
             "retail_pct_5d_est": round(sum(rets) / sum(r["shares"] for r in daily if r["retail_shares_est"] is not None) * 100, 1) if rets else None,
+            **fl,
+            "etf_buy_pct_5d_est": efl["buy_pct_5d_est"], "etf_net_dollars_5d_est": efl["net_dollars_5d_est"],
             "etf": etf,
             "etf_shares_5d": float(etf_v.loc[last5].sum()) if etf_v is not None else None,
             "etf_chg_vs_prior5_pct": round((float(etf_v.loc[last5].sum()) / float(etf_v.loc[prev5].sum()) - 1) * 100, 1)
@@ -192,6 +239,8 @@ def build_volume(universe_spec="sp500", days=5, out=OUTPUT_DIR):
         "largest_by_dollars": by_dollars["sector"], "largest_by_shares": by_shares["sector"],
         "finra_week": wk, "finra_days_available": [str(d) for d, v in finra.items() if v],
         "universe": universe_spec, "run_seconds": round(time.time() - t0, 1), "sectors": sectors,
+        "flow_method": flowmod.METHOD, "flow_days_available": [str(d) for d in last5 if FR.get(d)],
+        "flow_net_total_5d_est": sum(x["net_dollars_5d_est"] or 0 for x in sectors),
         "method": ("Institutional vs retail is an ESTIMATE. Retail = FINRA off-exchange (TRF) daily volume x the "
                    "non-ATS share of off-exchange volume from the latest FINRA OTC Transparency week (Tier 1, ~2-3 "
                    "week lag). Institutional = consolidated volume - retail estimate. Non-ATS volume also includes "
