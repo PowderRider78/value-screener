@@ -1,7 +1,7 @@
 {
-  "name": "HLG Value Screener",
-  "short_name": "Value Screener",
-  "description": "S&P 500 value rankings by GICS sector with analyst targets and sector volume.",
+  "name": "blink",
+  "short_name": "blink",
+  "description": "blink: S&P 500 value rankings by GICS sector with analyst targets and sector volume.",
   "id": "./",
   "start_url": "./index.html?source=pwa",
   "scope": "./",
@@ -12,7 +12,7 @@
   "icons": [
     {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
     {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
     {"src": "icons/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}
   ]
 }

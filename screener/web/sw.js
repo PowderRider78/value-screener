@@ -3,10 +3,10 @@
    - rankings.json / volume.json / history.json: stale-while-revalidate, notifies pages when data changed
    - navigations: network-first, falling back to cached shell (offline)
    - /api/* and ?probe requests: network only */
-const VERSION = 'vs-shell-v5';
+const VERSION = 'vs-shell-v6';
 const DATA_CACHE = 'vs-data-v1';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png',
-               './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
+               './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const DATA = ['./rankings.json', './volume.json', './history.json'];
 
 self.addEventListener('install', (e) => {

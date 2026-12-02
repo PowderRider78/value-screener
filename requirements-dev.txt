@@ -1,2 +1,4 @@
 -r requirements.txt
 playwright>=1.45   # only for tests/pwa_check.py
+Pillow>=10.0
+fonttools>=4.40   # only for tools/build_brand.py

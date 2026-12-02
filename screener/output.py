@@ -51,9 +51,11 @@ def ensure_pwa_assets(out=OUTPUT_DIR):
         if not dst.exists() or src.read_bytes() != dst.read_bytes():
             atomic_write(dst, src.read_bytes(), "wb")
     icons = out / "icons"
-    if not (icons / "icon-512.png").exists():
-        from .icons import make_icons
-        make_icons(icons)
+    icons.mkdir(parents=True, exist_ok=True)
+    for src in (WEB_DIR / "icons").glob("*.png"):
+        dst = icons / src.name
+        if not dst.exists() or src.read_bytes() != dst.read_bytes():
+            atomic_write(dst, src.read_bytes(), "wb")
 
 
 def console_table(df, top):
