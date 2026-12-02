@@ -12,16 +12,18 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write      # lets the chain job dispatch the next run with the built-in token
 
-# Never overlap runs; a running refresh is allowed to finish (one queued run is kept).
-concurrency:
-  group: pages
-  cancel-in-progress: false
+# Never overlap refresh/deploy work; a running job is allowed to finish (one queued job is kept).
+# This is per job (not per workflow) so the sleeping `chain` job below does not hold the lock.
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     outputs:
       go: ${{ steps.guard.outputs.go }}
     steps:
@@ -96,9 +98,47 @@ jobs:
     if: needs.refresh.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # GitHub's cron is unreliable (hours between runs), so every run schedules the next one itself:
+  # sleep until the next :00/:15/:30/:45 ET slot and dispatch this workflow again (workflow_dispatch started with
+  # GITHUB_TOKEN is allowed to create a run). Stops after the 17:30 ET slot, on weekends, and when a newer run
+  # is already queued/running (so cron, manual and chained runs never fan out). Runs even if refresh/deploy failed.
+  chain:
+    needs: [refresh, deploy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Plan next slot
+        id: plan
+        run: python3 scripts/next_slot.py
+      - name: Wait for the next slot
+        if: steps.plan.outputs.chain == 'true'
+        run: sleep ${{ steps.plan.outputs.sleep_seconds }}
+      - name: Dispatch the next run
+        if: steps.plan.outputs.chain == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          newer=$(gh run list --workflow refresh.yml --limit 30 --json databaseId,status \
+            --jq "[.[] | select(.databaseId > $RUN_ID and (.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\"))] | length")
+          if [ "$newer" -gt 0 ]; then
+            echo "A newer run is already queued/in progress ($newer); it carries the chain on. Not dispatching."
+          else
+            gh workflow run refresh.yml --ref ${{ github.ref_name }}
+            echo "Dispatched the next refresh run."
+          fi

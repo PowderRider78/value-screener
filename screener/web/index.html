@@ -270,12 +270,21 @@ function renderMeta() {
   updateNetBadge();
 }
 
+function etNow() {
+  const f = new Intl.DateTimeFormat('en-US', {timeZone: ET, weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false}).formatToParts(new Date());
+  const g = (t) => f.find(p => p.type === t).value;
+  return {dow: g('weekday'), min: (+g('hour') % 24) * 60 + +g('minute')};
+}
+function inRefreshWindow() {   // Mon-Fri 8:30-17:30 ET, the hours the screener refreshes
+  const n = etNow();
+  return !['Sat', 'Sun'].includes(n.dow) && n.min >= 8 * 60 + 30 && n.min <= 17 * 60 + 40;
+}
 function updateNetBadge() {
   const b = $('netBadge');
   const ageMin = DATA ? (Date.now() - new Date(DATA.generated_at).getTime()) / 60000 : 0;
   const interval = (DATA && DATA.schedule && DATA.schedule.interval_minutes) || 15;
   if (!navigator.onLine || (lastOkFetch === -1)) { b.className = 'badge off'; b.textContent = 'Offline · showing last fetched rankings'; }
-  else if (DATA && DATA.schedule && DATA.schedule.market_open && ageMin > interval * 2.5) { b.className = 'badge stale'; b.textContent = 'Stale'; }
+  else if (DATA && inRefreshWindow() && ageMin > Math.max(interval * 2.5, 35)) { b.className = 'badge stale'; b.textContent = `Stale · ${Math.round(ageMin)} min old`; }
   else { b.className = 'badge ok'; b.textContent = 'Live'; }
 }
 
@@ -555,7 +564,12 @@ window.addEventListener('online', () => { probe(); loadData(); });
 window.addEventListener('offline', updateNetBadge);
 loadData().then(probe); loadStatus();
 if (location.protocol === 'file:') setTimeout(() => location.reload(), 5 * 60 * 1000);  // snapshot auto-refresh
-else { setInterval(() => { loadData(); probe(); }, 60 * 1000); setInterval(loadStatus, 15 * 1000); }
+else {
+  setInterval(() => { loadData(); probe(); }, 60 * 1000); setInterval(loadStatus, 15 * 1000);
+  // iOS freezes timers while an installed app is in the background: refresh as soon as it is shown again
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { loadData(); probe(); } });
+  window.addEventListener('pageshow', () => { loadData(); probe(); });
+}
 </script>
 </body>
 </html>
