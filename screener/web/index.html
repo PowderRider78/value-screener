@@ -193,7 +193,7 @@ const COLS = [
   ['analyst_target','Target','Mean analyst price target (Yahoo)'],
   ['num_analysts','# An.','Number of analysts'],
   ['upside_pct','Upside','Implied upside/downside to mean target']];
-let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, lastOkFetch = 0;
+let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, netOk = true;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -283,26 +283,24 @@ function updateNetBadge() {
   const b = $('netBadge');
   const ageMin = DATA ? (Date.now() - new Date(DATA.generated_at).getTime()) / 60000 : 0;
   const interval = (DATA && DATA.schedule && DATA.schedule.interval_minutes) || 15;
-  if (!navigator.onLine || (lastOkFetch === -1)) { b.className = 'badge off'; b.textContent = 'Offline · showing last fetched rankings'; }
+  if (!netOk) { b.className = 'badge off'; b.textContent = 'Offline · showing last fetched rankings'; }
   else if (DATA && inRefreshWindow() && ageMin > Math.max(interval * 2.5, 35)) { b.className = 'badge stale'; b.textContent = `Stale · ${Math.round(ageMin)} min old`; }
   else { b.className = 'badge ok'; b.textContent = 'Live'; }
 }
 
-async function probe() {
-  if (location.protocol === 'file:') return;
-  try { const r = await fetch('rankings.json?probe=' + Date.now(), {cache: 'no-store', method: 'HEAD'}); lastOkFetch = r.ok ? Date.now() : -1; }
-  catch (e) { lastOkFetch = -1; }
-  updateNetBadge();
-}
+function probe() { updateNetBadge(); }   // connectivity is judged from the data fetches themselves (see loadData)
 
 async function loadData() {
   if (location.protocol === 'file:') { DATA = INLINE; VOL = INLINE_VOLUME; renderMeta(); render(); renderIntro(); return; }
-  try {
-    const r = await fetch('rankings.json');
+  // 'Offline' only when the network fetch truly failed and the service worker had to serve its saved copy.
+  const get = async (name) => {
+    const r = await fetch(name + '?_=' + Date.now(), {cache: 'no-store'});
     if (!r.ok) throw new Error(r.status);
-    DATA = await r.json();
-  } catch (e) { if (!DATA) DATA = INLINE; }
-  try { const v = await fetch('volume.json'); if (v.ok) VOL = await v.json(); } catch (e) {}
+    return {fromCache: r.headers.get('X-SW-Cache') === '1', json: await r.json()};
+  };
+  try { const r = await get('rankings.json'); DATA = r.json; netOk = !r.fromCache; }
+  catch (e) { netOk = false; if (!DATA) DATA = INLINE; }
+  try { const v = await get('volume.json'); VOL = v.json; } catch (e) {}
   if (!VOL) VOL = INLINE_VOLUME;
   if (!DATA) { $('panel').innerHTML = '<p class="meta">No rankings yet. Run <code>python -m screener run</code>.</p>'; return; }
   renderMeta(); render(); renderIntro();
@@ -554,10 +552,14 @@ window.addEventListener('appinstalled', () => { $('btnInstall').style.display = 
 
 /* ---------- service worker + refresh loop ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').then(() => console.log('sw registered')).catch(e => console.warn('sw failed', e));
+  // An already-installed client picks up a new service worker by itself: it takes over (skipWaiting + clients.claim) and the page reloads once.
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then((reg) => { console.log('sw registered');
+    const upd = () => reg.update().catch(() => {}); upd(); setInterval(upd, 10 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') upd(); }); }).catch(e => console.warn('sw failed', e));
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'data-updated') loadData();
-    if (e.data && e.data.type === 'network-failed') { lastOkFetch = -1; updateNetBadge(); }
   });
 }
 window.addEventListener('online', () => { probe(); loadData(); });
