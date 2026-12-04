@@ -38,6 +38,11 @@ th{color:var(--muted);font-weight:600;font-size:12px;position:sticky;top:0;backg
 td.l,th.l{text-align:left}
 tr.top td{background:rgba(34,197,94,.06)}
 tr.top td:first-child{box-shadow:inset 3px 0 var(--green)}
+tr.stat td{font-style:italic;color:var(--muted);background:rgba(2,6,23,.45);border-bottom:1px solid var(--line)}
+tr.stat.average td{border-top:2px solid #3d4f6f}
+tr.stat .score{font-weight:600;color:var(--muted)}
+tr.stat .name{font-style:italic;max-width:260px}
+.stats-note{margin:8px 0 0;font-size:11.5px;line-height:1.45;max-width:980px}
 .rank{display:inline-block;min-width:24px;text-align:center;border-radius:6px;background:var(--panel2);font-weight:700}
 tr.top .rank{background:var(--green);color:#052e16}
 .score{font-weight:700}
@@ -225,6 +230,68 @@ function cell(r, k) {
   }
 }
 
+const PE_AVG_MAX = 100, PEG_AVG_MAX = 10, MIN_STAT_N = 3, MIN_STAT_COV = 0.5;
+const FCF_BLANK_SECTORS = {Financials: true};
+const STAT_FIELDS = ['price','composite','trailing_pe','forward_pe','price_to_book','price_to_sales','peg','dividend_yield','fcf_yield','analyst_target','num_analysts','upside_pct','market_cap_b'];
+const STATS_NOTE = 'Average and median are over every S&P 500 stock in the sector, not just the rows above. Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10. The median uses every non-blank value and is the better guide when a few stocks have extreme multiples. FCF % is left blank for Financials, where it is not a meaningful yardstick. Figures are equal-weighted (each stock counts once).';
+
+function finiteNum(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
+function metricVals(rows, key) { return rows.map(r => finiteNum(r[key])).filter(v => v !== null); }
+function avgSubset(key, vals) {
+  if (key === 'trailing_pe' || key === 'forward_pe') return vals.filter(v => v > 0 && v <= PE_AVG_MAX);
+  if (key === 'peg') return vals.filter(v => v > 0 && v <= PEG_AVG_MAX);
+  if (key === 'price_to_book' || key === 'price_to_sales') return vals.filter(v => v > 0);
+  return vals.slice();
+}
+function medianOf(vals) {
+  const a = vals.slice().sort((x, y) => x - y), n = a.length;
+  if (!n) return null;
+  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+}
+function computeSectorStats(sector, rows) {
+  const n = rows.length, average = {}, median = {}, n_used = {};
+  for (const key of STAT_FIELDS) {
+    const vals = metricVals(rows, key);
+    const meaningful = (key === 'fcf_yield' && FCF_BLANK_SECTORS[sector]) ? false
+      : (key === 'peg' || key === 'fcf_yield') ? (vals.length >= MIN_STAT_N && vals.length >= MIN_STAT_COV * n)
+      : vals.length > 0;
+    if (!meaningful || !vals.length) continue;
+    const used = avgSubset(key, vals);
+    median[key] = medianOf(vals);
+    if (used.length) average[key] = used.reduce((s, v) => s + v, 0) / used.length;
+    n_used[key] = {median: vals.length, average: used.length};
+  }
+  return {n, average, median, n_used};
+}
+function sectorStats(sector, rows) {
+  const ready = DATA && DATA.sector_stats && DATA.sector_stats[sector];
+  return ready ? DATA.sector_stats[sector] : computeSectorStats(sector, rows || []);
+}
+function statRow(kind, st) {
+  if (!st) return '';
+  const n = st.n || 0, src = st[kind] || {};
+  const label = kind === 'average' ? `Sector average (n=${n})` : `Sector median (n=${n})`;
+  const tip = kind === 'average'
+    ? 'Equal-weighted average of every stock in the sector. Skips blanks; drops trailing/forward P/E of 0 or below, or above 100, and PEG of 0 or below, or above 10.'
+    : 'Median of every non-blank value in the sector, including extreme multiples. The better guide when a few stocks are outliers.';
+  return `<tr class="stat ${kind}">${COLS.map(([k]) => {
+    if (k === 'sector_rank') return '<td></td>';
+    if (k === 'ticker') return '<td class="l"></td>';
+    if (k === 'name') return `<td class="l name" title="${esc(tip)}">${esc(label)}</td>`;
+    const row = {}; row[k] = src[k] != null ? src[k] : null;
+    return cell(row, k);
+  }).join('')}</tr>`;
+}
+function medianLine(st) {
+  if (!st || !st.median) return '';
+  const m = st.median, parts = [];
+  if (m.forward_pe != null) parts.push('Fwd P/E ' + Number(m.forward_pe).toFixed(1));
+  if (m.fcf_yield != null) parts.push('FCF ' + Number(m.fcf_yield).toFixed(1) + '%');
+  if (m.upside_pct != null) parts.push('Upside ' + (m.upside_pct >= 0 ? '+' : '') + Number(m.upside_pct).toFixed(1) + '%');
+  if (!parts.length) return '';
+  return `<div class="small">Sector median (n=${st.n}): ${parts.join(' · ')}</div>`;
+}
+
 function renderTabs() {
   const names = ['Overview', ...Object.keys(DATA.sectors)];
   $('tabs').innerHTML = names.map(n => `<button class="tab ${n === current ? 'active' : ''}" data-s="${esc(n)}">${esc(n)}</button>`).join('');
@@ -244,7 +311,8 @@ function render() {
       return `<div class="card" data-s="${esc(s)}"><h3>${esc(s)}</h3>
         <div class="big">${esc(r.ticker)} <span class="small">${esc(r.name)}</span></div>
         <div>Score <b>${fmt(r.composite, 1)}</b> · Upside ${pct(r.upside_pct)} · Fwd P/E ${fmt(r.forward_pe, 1)}</div>
-        <div class="small">Next: ${rest || '—'}</div></div>`;
+        <div class="small">Next: ${rest || '—'}</div>
+        ${medianLine(sectorStats(s, rows))}</div>`;
     }).join('');
     $('panel').innerHTML = `<p class="meta">#1 value pick per sector. Tap a card for the full top ${top}.</p><div class="cards">${cards}</div>`;
     $('panel').querySelectorAll('.card').forEach(c => c.onclick = () => { current = c.dataset.s; render(); });
@@ -252,11 +320,15 @@ function render() {
   }
   const rows = DATA.sectors[current];
   const shown = showAll[current] ? rows : rows.filter(r => r.sector_rank && r.sector_rank <= top);
+  const st = sectorStats(current, rows);
+  const note = DATA.sector_stats_note || STATS_NOTE;
   $('panel').innerHTML = `
     <div class="hrow" style="margin-bottom:8px"><div class="meta">${esc(current)}: top ${Math.min(top, rows.length)} of ${rows.length} stocks shown highlighted (ranked by composite score).</div>
     <button id="toggleAll">${showAll[current] ? 'Show top ' + top : 'Show all ' + rows.length}</button></div>
     <div class="tablewrap"><table><thead><tr>${COLS.map(([k, l, t]) => `<th class="${['ticker','name'].includes(k) ? 'l' : ''}" title="${esc(t)}">${l}</th>`).join('')}</tr></thead>
-    <tbody>${shown.map(r => `<tr class="${r.sector_rank && r.sector_rank <= top ? 'top' : ''}">${COLS.map(([k]) => cell(r, k)).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <tbody>${shown.map(r => `<tr class="${r.sector_rank && r.sector_rank <= top ? 'top' : ''}">${COLS.map(([k]) => cell(r, k)).join('')}</tr>`).join('')}
+    ${statRow('average', st)}${statRow('median', st)}</tbody></table></div>
+    <p class="meta stats-note">${esc(note)}</p>`;
   $('toggleAll').onclick = () => { showAll[current] = !showAll[current]; render(); };
 }
 

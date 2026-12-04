@@ -169,6 +169,8 @@ Nobody publishes buy volume vs sell volume (every trade has a buyer and a seller
    - Override them with `--weights`.
 5. Stocks are ranked by composite within each sector. The top N (default 5) are highlighted.
 
+**Sector average and median:** each sector tab shows two summary rows under the table, labeled Sector average (n=…) and Sector median (n=…), for every numeric column. They are computed over the full S&P 500 sector, not just the top 5, and are stored in `rankings.json` (`sector_stats`) so they refresh with every run. Blanks are skipped. The average drops trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10, so a few extreme multiples cannot pull the mean. The median uses every non-blank value and is the better guide when the distribution is skewed. FCF yield is left blank for Financials, where it is not a meaningful yardstick. Figures are equal-weighted (each stock counts once), not weighted by market cap. A short footnote under the table explains this. Overview cards also show the sector median for forward P/E, FCF yield (when meaningful) and implied upside.
+
 **Fresh price, cached fundamentals:** fundamentals are cached, but prices refresh every cycle. Price-based ratios are rescaled by `fresh price / price when fundamentals were fetched`, so P/E and the yields stay consistent with the live price.
 
 ## Intro overlay: sector volume and institutional vs retail (estimate)
@@ -242,6 +244,7 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 ## Tests
 ```bash
 python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler
+python tests/test_sector_stats.py                                             # sector average / median unit tests
 python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
 ```
 Screenshots are saved to `output/screenshots/`.
@@ -254,6 +257,7 @@ screener/
   universe.py   S&P 500 / CSV / ticker-list universe
   data.py       yfinance fetch, cache, rate limit, retries, Finnhub fallback
   scoring.py    metric derivation + within-sector percentile composite
+  stats.py      sector average and median over the full sector universe
   volume.py     sector volume + FINRA-based institutional/retail estimate
   output.py     CSV / JSON / console / HTML snapshot / PWA assets
   scheduler.py  APScheduler loop, control file, refresh log + history

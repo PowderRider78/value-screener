@@ -3,6 +3,7 @@ import json, logging, math, shutil
 from datetime import datetime
 from pathlib import Path
 from .config import OUTPUT_DIR, METRICS, SECTORS
+from .stats import STATS_NOTE, sector_stats
 from .util import atomic_write, atomic_write_json, dumps
 
 log = logging.getLogger("screener")
@@ -86,6 +87,8 @@ def write_outputs(df, meta, top=5, console=True, out=OUTPUT_DIR):
             sectors[sector] = _records(g)
     payload = dict(meta, sectors=sectors, metrics=METRICS)
     payload["errors_count"] = len(meta.get("errors", {}))
+    payload["sector_stats"] = sector_stats(df)
+    payload["sector_stats_note"] = STATS_NOTE
     data = dumps(payload)
 
     # CSV (full ranked universe) + top-N CSV
