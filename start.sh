@@ -4,8 +4,10 @@
 #   ./start.sh --tunnel   also start `cloudflared tunnel --url http://localhost:8765` (URL changes every restart)
 cd "$(dirname "$0")"
 mkdir -p logs
+# Keep the box scheduler on the same scoring version as the live site (repo variable BLINK_SCORING).
+export BLINK_SCORING="${BLINK_SCORING:-v2}"
 pkill -f "screener schedule" 2>/dev/null; sleep 1
-setsid nohup .venv/bin/python -m screener schedule --port 8765 --interval 15 --start 08:30 --end 17:30 >> logs/server.log 2>&1 < /dev/null &
+setsid nohup env BLINK_SCORING="$BLINK_SCORING" .venv/bin/python -m screener schedule --port 8765 --interval 15 --start 08:30 --end 17:30 >> logs/server.log 2>&1 < /dev/null &
 echo "server PID $!  -> http://127.0.0.1:8765/"
 if [[ "$1" == "--tunnel" ]]; then
   pkill -f "cloudflared tunnel" 2>/dev/null; sleep 1

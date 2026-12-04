@@ -73,6 +73,19 @@ with sync_playwright() as p:
     check("dual share classes counted once (no GOOG/FOX/NWS rows)", not ({"GOOG", "FOX", "NWS"} & set(meta["tick"])) and "GOOGL" in meta["tick"], str(meta["dc"]))
     check("data carries sector rules, rank buffer and fundamentals age", meta["ex"].get("Utilities") == ["fcf_yield"] and "Real Estate" in meta["ex"] and meta["rb"] is not None and meta["age"] > 400, f"{meta['rb']} age rows={meta['age']}")
     pg.click('.tab[data-s="Technology"]'); pg.wait_for_selector("tr.stat")
+    ver = pg.evaluate("DATA && DATA.scoring_version")
+    if LIVE:
+        check("scoring version is v2", ver == "v2", str(ver))
+    if ver == "v2":
+        meta2 = pg.evaluate("""() => ({heads: [...document.querySelectorAll('thead th')].map(e => e.textContent),
+            n1: Object.fromEntries(Object.entries(DATA.sectors).map(([s, rows]) => [s, (rows.find(r => r.sector_rank===1)||{}).ticker]))})""")
+        check("v2 block columns present (Value, Qual, Mom, Yld)", all(h in meta2["heads"] for h in ("Value", "Qual", "Mom", "Yld")), str(meta2["heads"][:12]))
+        Path("/tmp/live_v2_n1.json").write_text(__import__("json").dumps({"scoring_version": ver, "n1": meta2["n1"]}, indent=2))
+    swv = pg.evaluate("""async () => { const regs = await navigator.serviceWorker.getRegistrations();
+        const u = regs[0] && (regs[0].active || regs[0].installing || regs[0].waiting) && (regs[0].active||regs[0].installing||regs[0].waiting).scriptURL;
+        if (!u) return null; const t = await (await fetch(u)).text(); const m = t.match(/vs-shell-v\d+/); return m && m[0]; }""")
+    if LIVE or ver == "v2":
+        check("sw is vs-shell-v14", swv == "vs-shell-v14", str(swv))
     pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(300)
     pg.screenshot(path=str(Path(__file__).resolve().parent.parent / "output" / "screenshots" / ("flags_mobile_live.png" if LIVE else "flags_mobile.png")))
     pg.set_viewport_size({"width": 1280, "height": 800})
