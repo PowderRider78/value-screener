@@ -2,7 +2,7 @@
 import json, logging, math, shutil
 from datetime import datetime
 from pathlib import Path
-from .config import OUTPUT_DIR, METRICS, SECTORS
+from .config import OUTPUT_DIR, METRICS, SECTORS, SECTOR_EXCLUDED, SECTOR_EXCLUDED_WHY
 from .stats import STATS_NOTE, sector_stats
 from .util import atomic_write, atomic_write_json, dumps
 
@@ -10,7 +10,7 @@ log = logging.getLogger("screener")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COLS = ["sector", "sector_rank", "ticker", "name", "price", "composite", "coverage", "trailing_pe",
         "forward_pe", "price_to_book", "price_to_sales", "peg", "dividend_yield", "fcf_yield",
-        "analyst_target", "target_basis", "num_analysts", "upside_pct", "upside_flag", "recommendation", "market_cap_b",
+        "analyst_target", "target_basis", "num_analysts", "num_targets", "flags", "fund_age_h", "upside_pct", "upside_flag", "recommendation", "market_cap_b",
         "sub_industry", "data_source"]
 ROUND = {"trailing_pe": 2, "forward_pe": 2, "price_to_book": 2, "price_to_sales": 2, "peg": 2,
          "dividend_yield": 2, "fcf_yield": 2, "upside_pct": 1, "analyst_target": 2}
@@ -89,6 +89,8 @@ def write_outputs(df, meta, top=5, console=True, out=OUTPUT_DIR):
     payload["errors_count"] = len(meta.get("errors", {}))
     payload["sector_stats"] = sector_stats(df)
     payload["sector_stats_note"] = STATS_NOTE
+    payload["sector_excluded"] = SECTOR_EXCLUDED
+    payload["sector_excluded_why"] = SECTOR_EXCLUDED_WHY
     data = dumps(payload)
 
     # CSV (full ranked universe) + top-N CSV

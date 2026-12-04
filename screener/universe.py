@@ -1,5 +1,5 @@
 """Universe loading: S&P 500 from Wikipedia (cached), a CSV file, or a ticker list."""
-import io, json, time, logging
+import io, json, re, time, logging
 from pathlib import Path
 import pandas as pd
 import requests
@@ -52,3 +52,23 @@ def load_universe(spec="sp500"):
             else:
                 log.warning("Ticker %s not in S&P 500 list and no sector given; skipped", t)
     return out
+
+
+_CLASS_RE = re.compile(r"\s*\((class|series)\s*[A-Z0-9]+\)\s*$", re.I)
+
+
+def dedupe_share_classes(rows):
+    """One row per company: GOOGL/GOOG, FOXA/FOX and NWSA/NWS are the same business, so only the first listed
+    share class is kept (otherwise one company could take two top-5 slots and count twice in sector stats).
+    Returns (kept_rows, dropped) where dropped = [(ticker, kept_ticker)]."""
+    seen, kept, dropped = {}, [], []
+    for r in rows:
+        name = _CLASS_RE.sub("", str(r.get("name", ""))).strip().lower()
+        if name and name != str(r.get("name", "")).strip().lower():     # only names that carried a "(Class X)" suffix
+            key = (r["sector"], name)
+            if key in seen:
+                dropped.append((r["ticker"], seen[key]))
+                continue
+            seen[key] = r["ticker"]
+        kept.append(r)
+    return kept, dropped

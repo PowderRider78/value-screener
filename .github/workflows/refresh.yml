@@ -20,7 +20,7 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -54,6 +54,7 @@ jobs:
           path: |
             cache
             output/volume.json
+            state/prev_top5.json
           key: screener-cache-${{ github.run_id }}
           restore-keys: |
             screener-cache-

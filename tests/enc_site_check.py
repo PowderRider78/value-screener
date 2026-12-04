@@ -58,6 +58,16 @@ with sync_playwright() as p:
     pg.click(".tab:nth-child(2)"); pg.wait_for_timeout(300)
     check("sector table + stat rows render", pg.locator("tr.top").count() >= 1 and pg.locator("tr.stat").count() == 2)
     check("Lock button visible", pg.is_visible("#btnLock"))
+    # round-1 flags: some pick/row carries a peak?/GAAP gap/neg. book tag; excluded metrics are greyed (Utilities FCF)
+    seen = {}
+    for name in ["Technology", "Utilities", "Real Estate"]:
+        pg.click(f'.tab[data-s="{name}"]'); pg.click("#toggleAll"); pg.wait_for_selector("tr.stat")
+        seen[name] = pg.evaluate("""() => ({tags: [...document.querySelectorAll('td .tag.ext, td .tag.warn, td .tag.bad, td .tag.hold')].map(e => e.textContent),
+            dim: document.querySelectorAll('td.dim').length, avgFcf: [...document.querySelectorAll('tr.stat.average td')].map(e => e.textContent)})""")
+    allflags = sum((v["tags"] for v in seen.values()), [])
+    check("flags (peak?/GAAP gap/neg. book) are shown in the table", any(f in ("peak?", "GAAP gap", "neg. book") for f in allflags), str(sorted(set(allflags))))
+    check("Utilities / Real Estate: excluded metrics greyed in rows", seen["Utilities"]["dim"] > 0 and seen["Real Estate"]["dim"] > 0, str({k: v["dim"] for k, v in seen.items()}))
+    pg.click('.tab[data-s="Overview"]')
     # remember me: reload goes straight to the app
     pg.reload(); pg.wait_for_selector(".tab", timeout=20000)
     check("remember me: reload skips the prompt", pg.locator(".tab").count() == 12 and pg.locator("#pw:visible").count() == 0)

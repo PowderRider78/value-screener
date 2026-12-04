@@ -3,7 +3,7 @@
    - rankings / volume / history (.json or .enc) and app.enc: network-first (cache only when the network is unreachable, flagged X-SW-Cache)
    - navigations: network-first, falling back to cached shell (offline)
    - /api/* and ?probe requests: network only */
-const VERSION = 'vs-shell-v12';
+const VERSION = 'vs-shell-v13';
 const DATA_CACHE = 'vs-data-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png',
                './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];

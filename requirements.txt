@@ -1,4 +1,4 @@
-yfinance>=0.2.50
+yfinance==1.8.0
 cryptography>=42
 pandas>=2.0
 requests>=2.31

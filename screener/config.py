@@ -55,6 +55,32 @@ DEFAULT_WEIGHTS = {
     "upside_pct": 0.45,
 }
 
+# Round-1 fixes (Dec 4, 2026), from the team critique ------------------------------------------------------
+# Metrics that are NOT scored (and get blank sector stats) where they are not meaningful:
+#  * Financials: free cash flow is not meaningful for banks/insurers (cash moves are their business).
+#  * Utilities: FCF is structurally negative (regulated capex), so it only ranks capex intensity.
+#  * Real Estate: GAAP earnings are distorted by real-estate depreciation, so P/E and PEG say little (the REIT
+#    measure is FFO, which Yahoo does not provide). FCF yield (operating cash flow based) stands in for it.
+SECTOR_EXCLUDED = {
+    "Financials": ["fcf_yield"],
+    "Utilities": ["fcf_yield"],
+    "Real Estate": ["trailing_pe", "forward_pe", "peg"],
+}
+SECTOR_EXCLUDED_WHY = {
+    "Financials": "FCF yield is not scored for Financials (not meaningful for banks and insurers).",
+    "Utilities": "FCF yield is not scored for Utilities (structurally negative from regulated capex).",
+    "Real Estate": "P/E and PEG are not scored for Real Estate (depreciation distorts GAAP earnings; FFO is not available from Yahoo). FCF yield stands in.",
+}
+PEG_MIN = 0.1                 # PEG below this is a near-zero-denominator artifact: treated as missing
+PEG_MIN_GROWTH_PCT = 2.0      # implied EPS growth (trailing P/E / PEG) below this: PEG explodes, treated as missing
+PEAK_FWD_PE = 5.0             # forward P/E under this, or forward EPS > PEAK_EPS_MULT x trailing: "peak earnings?"
+PEAK_EPS_MULT = 2.0
+GAP_EPS_MULT = 3.0            # forward EPS > 3x trailing GAAP EPS (and not already "peak"): large GAAP vs forward gap
+TARGET_WINDOW_DAYS = 365      # price targets counted = distinct firms with a target in this window
+STALE_MAX_HOURS = 24.0        # a stale fallback record older than this (or spanning an earnings date) is not used
+RANK_BUFFER_POINTS = 1.0      # a challenger must beat the #5 incumbent's composite by this to enter the top 5
+PREV_TOP_FILE = STATE_DIR / "prev_top5.json"
+
 # Upside rules: need at least this many analysts to count, and upside is capped when scored.
 MIN_ANALYSTS = 5
 UPSIDE_CAP_PCT = 50.0

@@ -1,13 +1,27 @@
 """One refresh cycle: universe -> fundamentals (cached) -> prices -> score -> outputs."""
-import logging, time
-from .config import FUNDAMENTALS_TTL_HOURS, SECTORS
-from .universe import load_universe
+import json, logging, time
+from .config import FUNDAMENTALS_TTL_HOURS, SECTORS, PREV_TOP_FILE, RANK_BUFFER_POINTS
+from .universe import load_universe, dedupe_share_classes
 from .data import fetch_all_fundamentals, fetch_prices
-from .scoring import build_rows, score
+from .scoring import build_rows, score, apply_rank_buffer
 from .output import write_outputs
-from .util import now_et
+from .util import now_et, atomic_write_json
 
 log = logging.getLogger("screener")
+
+
+def load_prev_top(path=PREV_TOP_FILE):
+    try:
+        return json.loads(path.read_text()).get("top", {})
+    except Exception:
+        return {}
+
+
+def save_prev_top(scored, top, path=PREV_TOP_FILE):
+    tops = {}
+    for sector, g in scored[scored["composite"].notna()].groupby("sector"):
+        tops[sector] = [t for t in g[g["sector_rank"] <= top].sort_values("sector_rank")["ticker"]]
+    atomic_write_json(path, {"saved_at": now_et().isoformat(), "top": tops})
 
 
 def run_refresh(universe_spec="sp500", sectors=None, top=5, weights=None, limit_per_sector=None,
@@ -15,6 +29,7 @@ def run_refresh(universe_spec="sp500", sectors=None, top=5, weights=None, limit_
     t0 = time.time()
     started = now_et()
     uni = load_universe(universe_spec)
+    uni, dropped_classes = dedupe_share_classes(uni)
     if sectors:
         wanted = {s.strip().lower() for s in sectors}
         uni = [u for u in uni if u["sector"].lower() in wanted]
@@ -32,6 +47,11 @@ def run_refresh(universe_spec="sp500", sectors=None, top=5, weights=None, limit_
     missing_px = [t for t in fund if t not in prices]
     df = build_rows(uni, fund, prices)
     scored = score(df, weights)
+    full_run = not sectors and not limit_per_sector
+    prev_top = load_prev_top() if full_run else {}
+    scored, n_held = apply_rank_buffer(scored, prev_top, top=top, margin=RANK_BUFFER_POINTS)
+    if full_run and len(scored):
+        save_prev_top(scored, top)
     elapsed = time.time() - t0
     meta = {
         "generated_at": now_et().isoformat(),
@@ -44,6 +64,10 @@ def run_refresh(universe_spec="sp500", sectors=None, top=5, weights=None, limit_
         "from_cache": n_cached,
         "scored": int(scored["composite"].notna().sum()) if len(scored) else 0,
         "errors": errors,
+        "share_classes_dropped": [{"ticker": a, "same_company_as": b} for a, b in dropped_classes],
+        "rank_buffer": {"points": RANK_BUFFER_POINTS, "had_previous": bool(prev_top), "held": n_held},
+        "dividend_sources": (df["_div_src"].value_counts().to_dict() if len(df) and "_div_src" in df else {}),
+        "targets_lt5": int((df["num_targets"].fillna(99) < 5).sum()) if len(df) and "num_targets" in df else None,
         "prices_missing": missing_px,
         "top": top,
         "weights": weights,

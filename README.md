@@ -160,15 +160,17 @@ Nobody publishes buy volume vs sell volume (every trade has a buyer and a seller
 | Forward P/E | lower | `forwardPE` (next-fiscal-year consensus EPS) |
 | P/B | lower | `priceToBook` |
 | P/S | lower | `priceToSalesTrailing12Months` |
-| PEG | lower | `trailingPegRatio` (falls back to `pegRatio`) |
-| Dividend yield | higher | `dividendYield` (%). If missing, the stock pays no dividend, so it's set to 0%. |
-| FCF yield | higher | `freeCashflow / marketCap` (%) |
-| Implied upside | higher | `targetMedianPrice / price − 1` (the median analyst target; falls back to `targetMeanPrice`, marked †). Scored only with ≥5 analysts, capped at +50%. See *How targets are used*. |
+| PEG | lower | `trailingPegRatio` (falls back to `pegRatio`). Treated as missing (unreliable) when below 0.1 or when the implied EPS growth (trailing P/E ÷ PEG) is under 2%. A negative PEG is still ranked worst. |
+| Dividend yield | higher | `dividendYield` (Yahoo gives it in **percent**; checked against the cash dividends actually paid in the last 12 months). A missing value is **missing**, not 0%. Only a stock with an empty 12-month dividend history is scored as a 0% non-payer. If Yahoo claims far more than was actually paid (or its number looks like a fraction), the history wins. If Yahoo's regular rate is well below the trailing total (a special dividend, e.g. COST), Yahoo's rate is kept. |
+| FCF yield | higher | `freeCashflow / marketCap` (%). Not scored for Financials or Utilities. |
+| Implied upside | higher | `targetMedianPrice / price − 1` (the median analyst target; falls back to `targetMeanPrice`, marked †). Scored only with ≥5 price targets (distinct firms with a target in the last 12 months, from Yahoo's upgrades/downgrades feed; falls back to `numberOfAnalystOpinions` if that feed is unavailable), capped at +50%. See *How targets are used*. |
 
 **Composite score:**
 1. Each metric is turned into a **percentile rank within the sector** (0–100, where 100 is best). Multiples are ranked ascending and yields and upside descending.
 2. **Negative or zero earnings** (EPS ≤ 0, or a non-positive P/E or PEG) score **0** on that metric. They are not treated as missing, which would flatter loss-makers.
 3. **Missing data** (for example, banks have no P/S or FCF) is excluded, and the remaining weights are renormalized. A stock whose available metrics cover less than 50% of the total weight is left unranked.
+   **Negative book equity** works the same way: P/B scores 0 (worst) and the row gets a `neg. book` flag, instead of being dropped and re-weighted.
+   **Sector-appropriate metrics** (`SECTOR_EXCLUDED` in `config.py`): FCF yield is not scored for Financials or Utilities; P/E (trailing and forward) and PEG are not scored for Real Estate, because depreciation distorts GAAP earnings and FFO (the REIT measure) is not available from Yahoo. These are shown greyed in the table, left blank in the sector average/median rows, and coverage is measured against the weights that apply in that sector.
 4. Composite = the weighted average of the percentiles. Default weights:
    - `forward_pe` 1.725, `fcf_yield` 1.725
    - `trailing_pe` 1.15, `price_to_book` 1.15, `price_to_sales` 1.15, `peg` 1.15
@@ -272,10 +274,13 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 
 ## Caveats
 - Yahoo data is delayed and sometimes stale or inconsistent, for example a P/E based on an odd EPS period. Values that aren't available are shown as N/A or left blank, never filled in.
-- Financials and REITs often lack P/S, FCF, or a meaningful P/B. Their scores rest on fewer metrics, and the `coverage` column in the CSV shows how many.
+- Financials and REITs often lack P/S, FCF, or a meaningful P/B (and FCF / P/E are deliberately not scored for some sectors, see above). Their scores rest on fewer metrics, and the `coverage` column in the CSV shows how many.
 - Alphabet's two share classes (GOOG and GOOGL) are both S&P constituents and are ranked separately.
 - Value screens favor cheap stocks. Cheap can mean a value trap.
 - The institutional/retail split is a rough estimate (see above).
+
+## Round 1 fixes (Dec 4, 2026): what changed and why
+From the team critique: sector-appropriate metrics (above); negative book equity penalized and flagged; missing dividend is missing; PEG sanity; price-target counting for the 5-target rule; flags on the dashboard (`peak?` forward EPS over 2x trailing or forward P/E under 5, `GAAP gap` forward EPS over 3x trailing GAAP, `neg. book`, `stale`, `held`); a stale-cache cap (a fallback record older than 24 h, or one that spans an earnings date, is not used, and a fresh record that spans an earnings date is refetched); fundamentals age per row (hover the ticker); a **rank buffer** (a challenger must beat the incumbent #5 by 1.0 composite point to enter the top 5; the previous top 5 is kept in `state/prev_top5.json` locally and in the Actions cache on the live site; the first run after a cache reset has no buffer); and dual share classes (GOOGL/GOOG, FOXA/FOX, NWSA/NWS) counted once (the first listed class is kept). yfinance is pinned to 1.8.0 because the field units and the upgrades/downgrades feed vary between versions. Not yet done: the quality, momentum and revisions blocks.
 
 ## Tests
 ```bash
@@ -283,6 +288,7 @@ python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # 
 python tests/test_sector_stats.py                                             # sector average / median unit tests
 python tests/test_site_encrypt.py                                            # published site is ciphertext only
 python tests/enc_site_check.py                                                # headless Chrome: unlock, remember me, offline, lock
+python -m pytest tests                                                     # unit tests incl. tests/test_round1_fixes.py (dev: pip install pytest)
 python tests/test_target_scoring.py                                           # analyst-target rules: median, 5+ analysts, 50% cap, weights
 python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
 ```

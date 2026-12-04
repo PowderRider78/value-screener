@@ -3,7 +3,7 @@
 Averages skip blanks and drop negative or extreme trailing/forward P/E and PEG
 so a handful of outliers cannot pull the mean. The median uses every non-blank
 value and is the better guide when multiples are skewed. FCF yield is left
-blank for Financials, where it is not a meaningful yardstick. Figures are
+blank where it is not scored (see SECTOR_EXCLUDED: Financials, Utilities; Real Estate P/E and PEG). Figures are
 equal-weighted (each stock counts once), not weighted by market cap.
 """
 from __future__ import annotations
@@ -11,12 +11,13 @@ from __future__ import annotations
 import math
 import statistics
 
+from .config import SECTOR_EXCLUDED, SECTOR_EXCLUDED_WHY
+
 # Trailing/forward P/E above this, or PEG above this, is treated as absurd
 # and excluded from the *average* only. The median still includes them.
 PE_AVG_MAX = 100.0
 PEG_AVG_MAX = 10.0
 UPSIDE_CAP_PCT = 50.0   # same cap the composite uses
-FCF_BLANK_SECTORS = frozenset({"Financials"})
 # PEG / FCF also need enough of the sector reporting a value to be meaningful.
 MIN_COVERAGE = 0.5
 MIN_N = 3
@@ -59,9 +60,10 @@ STATS_NOTE = (
     "Average and median are over every S&P 500 stock in the sector, not just the rows above. "
     "Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or "
     "below 0 or above 10. The median uses every non-blank value and is the better guide when a few "
-    "stocks have extreme multiples. Upside uses only stocks with at least 5 analysts (target = "
-    "median analyst target); its average caps each stock at +50%, its median does not. FCF % is "
-    "left blank for Financials, where it is not a meaningful yardstick. Equal-weighted (each stock counts once)."
+    "stocks have extreme multiples. Upside uses only stocks with at least 5 analyst price targets (target = "
+    "median analyst target); its average caps each stock at +50%, its median does not. A metric the "
+    "score ignores for a sector is blank here too: FCF % for Financials and Utilities, P/E and PEG for Real Estate. "
+    "Dual share classes (e.g. GOOGL/GOOG) count once. Equal-weighted (each stock counts once)."
 )
 
 
@@ -101,7 +103,7 @@ def for_average(key, vals):
 
 
 def _meaningful(sector, key, n_sector, n_vals):
-    if key == "fcf_yield" and sector in FCF_BLANK_SECTORS:
+    if key in SECTOR_EXCLUDED.get(sector, ()):      # stats rows follow scoring: not scored -> blank
         return False
     if key in ("peg", "fcf_yield"):
         return n_vals >= MIN_N and n_vals >= MIN_COVERAGE * n_sector

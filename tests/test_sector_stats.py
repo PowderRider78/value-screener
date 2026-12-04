@@ -76,9 +76,9 @@ def test_sector_stats_groups_dataframe():
     assert set(out) == {"Technology", "Energy"}
 
 
-def test_negative_fcf_kept_outside_financials():
+def test_negative_fcf_kept_outside_excluded_sectors():
     rows = [{"fcf_yield": -8}, {"fcf_yield": -2}, {"fcf_yield": 4}]
-    s = summarize_sector("Utilities", rows)
+    s = summarize_sector("Energy", rows)
     assert s["median"]["fcf_yield"] == -2
     assert s["average"]["fcf_yield"] == -2  # mean of -8, -2, 4
 
@@ -101,3 +101,17 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             v(); print("ok", k)
     print("ALL PASS")
+
+
+def test_stats_rows_follow_scoring_exclusions():
+    from screener.config import SECTOR_EXCLUDED
+    rows = [{"fcf_yield": -3, "trailing_pe": 15, "forward_pe": 14, "peg": 2, "price_to_book": 2}] * 10
+    util = summarize_sector("Utilities", rows)
+    assert "fcf_yield" not in util["median"] and util["median"]["trailing_pe"] == 15
+    re_ = summarize_sector("Real Estate", rows)
+    for k in ("trailing_pe", "forward_pe", "peg"):
+        assert k not in re_["median"] and k not in re_["average"]
+    assert re_["median"]["fcf_yield"] == -3 and re_["median"]["price_to_book"] == 2
+    for sector, keys in SECTOR_EXCLUDED.items():
+        s = summarize_sector(sector, rows)
+        assert all(k not in s["median"] for k in keys)
