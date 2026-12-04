@@ -195,7 +195,7 @@ const STATIC_SITE = /*__STATIC_SITE__*/false;   // true in the GitHub Pages buil
 const INLINE = /*__INLINE_DATA__*/null;
 const INLINE_VOLUME = /*__INLINE_VOLUME__*/null;
 const ET = 'America/New_York';
-const COLS = [
+const V1_COLS = [
   ['sector_rank','#','Composite rank within sector'],
   ['ticker','Ticker',''],['name','Company',''],
   ['price','Price','Latest price (Yahoo, may be delayed ~15 min)'],
@@ -208,6 +208,27 @@ const COLS = [
   ['analyst_target','Target','Median analyst price target (Yahoo). † = mean, used when no median is available'],
   ['num_analysts','# An.','Number of analyst opinions. Hover a value for the number of price targets published in the last 12 months (the 5-target rule counts these)'],
   ['upside_pct','Upside','Implied upside/downside to the median target. Scored only with 5+ price targets (n<5 = excluded), capped at +50% (⚠ = extreme, historically least reliable), ranked within the sector, weight about 5%']];
+const V2_COLS = [
+  ['sector_rank','#','Rank within sector (v2 composite). Distress names are listed after every non-distress name'],
+  ['ticker','Ticker',''],['name','Company',''],
+  ['price','Price','Latest price (Yahoo, may be delayed ~15 min)'],
+  ['composite','Score','v2 composite 0-100 = Value 45% + Quality 30% + Momentum/revisions 20% + Shareholder yield 5% (block scores are within-industry-group percentiles)'],
+  ['blk_value','Value','Value block 0-100: EBIT/EV, forward earnings yield, FCF yield (sector-specific: P/B for Financials, EBITDA/EV and FFO yield for REITs)'],
+  ['blk_quality','Qual','Quality block 0-100: gross profit/assets, ROIC, accruals (low = good), net debt/EBITDA and interest cover (Financials: ROE, equity/assets)'],
+  ['blk_momentum','Mom','Momentum/revisions block 0-100: 12-1 month residual momentum (x2), 90-day change in consensus EPS, 30-day revision breadth'],
+  ['blk_yield','Yld','Shareholder-yield block 0-100: (dividends + buybacks - share issuance) / market cap, trailing 12 months'],
+  ['ev_ebit','EV/EBIT','Enterprise value / trailing EBIT (display; the score uses EBIT/EV)'],
+  ['forward_pe','Fwd P/E','Forward P/E (display; the score uses forward E/P)'],
+  ['fcf_yield','FCF %','Free-cash-flow yield = FCF / market cap'],
+  ['m_roic','ROIC','After-tax EBIT / invested capital (Financials show ROE)'],
+  ['m_resid_mom','Res. mom','12-1 month residual momentum vs the S&P 500 (sum of monthly residuals / their std)'],
+  ['m_eps_rev','EPS rev','Change in FY0/FY1 consensus EPS over the last 90 days'],
+  ['m_sh_yield','Sh. yld','Shareholder yield, % of market cap'],
+  ['altman_z','Z','Altman Z-score (non-financials). Under 1.81 = distress zone'],
+  ['trailing_pe','P/E','Trailing P/E (display only in v2)'],
+  ['dividend_yield','Div %','Dividend yield (display; part of shareholder yield)'],
+  ['upside_pct','Upside','Implied upside to the median target. Display only in v2 (0 weight)']];
+let COLS = V1_COLS;
 let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, netOk = true;
 
 const $ = (id) => document.getElementById(id);
@@ -231,12 +252,31 @@ const FLAG_DEFS = {
   peak: ['peak?', 'ext', 'Peak earnings? Forward EPS is more than 2x trailing, or forward P/E is under 5. The multiples may be flattered by earnings that will not last.'],
   gap: ['GAAP gap', 'warn', 'Large GAAP vs forward gap: forward EPS is more than 3x trailing GAAP EPS (often stock comp or one-offs). Trailing multiples look high, forward ones look low; judge with care.'],
   neg_book: ['neg. book', 'bad', 'Negative book equity: P/B is meaningless, so it is ranked worst (like negative earnings).'],
+  gap_peer: ['gap vs peers', 'warn', 'Implied growth (forward EPS / trailing EPS) is above the 90th percentile of its peers, or above 2x their median. Display only: not in the score.'],
+  gap_hist: ['gap vs history', 'warn', 'Implied growth is well above the stock\'s own record: at least 1.5x its median annual EPS growth and above its best year. Display only.'],
+  distress: ['distress', 'bad', 'Altman Z-score under 1.81 (distress zone) confirmed by weak debt service (interest cover under 3x, net debt/EBITDA over 4x, or negative EBIT). Shown, but ranked after every non-distress name, so it cannot be in the top 5.'],
+  lowz: ['low Z', 'few', 'Altman Z under 1.81, but debt service looks fine (interest cover 3x or more, net debt/EBITDA 4x or less), so not treated as distress. Common for capital-heavy telecom and cable companies.'],
+  knife: ['falling knife', 'warn', 'Bottom 10% of the S&P 500 on 12-1 month price momentum.'],
+  thin: ['thin data', 'few', 'Fewer than 2 of the 3 main blocks (value, quality, momentum) have data: not ranked.'],
   stale: ['stale', 'warn', 'Yahoo fetch failed this cycle; fundamentals come from the previous fetch (under 24 h old, same earnings period).'],
   held: ['held', 'hold', 'Kept in the top 5 by the rank buffer: a challenger scored higher but not by the required 1.0 point margin.'],
 };
+const xg = (v) => v == null ? 'N/A' : Number(v).toFixed(2) + 'x';
+function gapContext(r) {
+  if (r.g_implied == null) return '';
+  const ord = (n) => { n = Math.round(n); const s = ['th','st','nd','rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+  let s = ` Implied growth g = forward EPS / trailing EPS = ${xg(r.g_implied)}.`;
+  if (r.g_peer_med != null) s += ` Peers (${r.g_peer}, n=${r.g_peer_n}): median ${xg(r.g_peer_med)}, 90th percentile ${xg(r.g_peer_p90)}; this stock is at the ${ord(r.g_peer_pct)} percentile.`;
+  if (r.g_hist_n) s += ` Own history: median annual EPS growth ${xg(r.g_hist_med)}, best year ${xg(r.g_hist_max)} (${r.g_hist_n} yr-on-yr).`;
+  return s;
+}
 function flagsHtml(r) {
   if (!r.flags) return '';
-  return String(r.flags).split(',').map(f => FLAG_DEFS[f] ? `<span class="tag ${FLAG_DEFS[f][1]}" title="${esc(FLAG_DEFS[f][2])}">${FLAG_DEFS[f][0]}</span>` : '').join('');
+  return String(r.flags).split(',').map(f => {
+    const d = FLAG_DEFS[f]; if (!d) return '';
+    const tip = d[2] + (['peak', 'gap', 'gap_peer', 'gap_hist'].includes(f) ? gapContext(r) : '');
+    return `<span class="tag ${d[1]}" title="${esc(tip)}">${d[0]}</span>`;
+  }).join('');
 }
 function ageTip(r) {
   return r.fund_age_h == null ? '' : `Fundamentals ${r.fund_age_h < 1 ? 'under 1' : Number(r.fund_age_h).toFixed(1)} h old`;
@@ -253,7 +293,14 @@ function cell(r, k) {
   if (((DATA && DATA.sector_excluded) || {})[r.sector]?.includes(k) && r[k] != null)
     return `<td class="dim" title="Not scored for ${esc(r.sector)}: ${esc((DATA.sector_excluded_why || {})[r.sector] || '')}">${fmt(r[k], k === 'peg' || k === 'fcf_yield' ? 2 : 1, k === 'fcf_yield' ? '%' : '')}</td>`;
   const v = r[k];
+  if (k.startsWith('blk_')) return `<td class="${k === 'blk_value' ? 'score' : ''}">${fmt(v, 0)}</td>`;
   switch (k) {
+    case 'ev_ebit': return `<td>${fmt(v, 1)}</td>`;
+    case 'm_roic': { const x = v ?? r.m_roe; return `<td title="${v == null && r.m_roe != null ? 'ROE' : 'ROIC'}">${x == null ? na : (x * 100).toFixed(1) + '%'}</td>`; }
+    case 'm_resid_mom': return `<td>${fmt(v, 2)}</td>`;
+    case 'm_eps_rev': return `<td>${v == null ? na : pct(v)}</td>`;
+    case 'm_sh_yield': return `<td>${v == null ? na : (v * 100).toFixed(1) + '%'}</td>`;
+    case 'altman_z': return `<td class="${v != null && v < 1.81 ? 'neg' : ''}">${fmt(v, 2)}</td>`;
     case 'sector_rank': return `<td><span class="rank">${v ?? '–'}</span></td>`;
     case 'ticker': return `<td class="l" title="${esc(ageTip(r))}"><b>${esc(v)}</b>${flagsHtml(r)}</td>`;
     case 'name': return `<td class="l name" title="${esc(v)}">${esc(v)}</td>`;
@@ -269,7 +316,7 @@ function cell(r, k) {
 
 const PE_AVG_MAX = 100, PEG_AVG_MAX = 10, MIN_STAT_N = 3, MIN_STAT_COV = 0.5;
 const SECTOR_EXCLUDED = {Financials: ['fcf_yield'], Utilities: ['fcf_yield'], 'Real Estate': ['trailing_pe', 'forward_pe', 'peg']};   // mirror of config.SECTOR_EXCLUDED
-const STAT_FIELDS = ['price','composite','trailing_pe','forward_pe','price_to_book','price_to_sales','peg','dividend_yield','fcf_yield','analyst_target','num_analysts','upside_pct','market_cap_b'];
+const STAT_FIELDS = ['price','composite','blk_value','blk_quality','blk_momentum','blk_yield','ev_ebit','m_roic','m_resid_mom','m_eps_rev','m_sh_yield','altman_z','trailing_pe','forward_pe','price_to_book','price_to_sales','peg','dividend_yield','fcf_yield','analyst_target','num_analysts','upside_pct','market_cap_b'];
 const STATS_NOTE = 'Average and median are over every S&P 500 stock in the sector, not just the rows above. Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10. The median uses every non-blank value and is the better guide when a few stocks have extreme multiples. Upside uses only stocks with at least 5 analyst price targets (target = median analyst target); its average caps each stock at +50%, its median does not. A metric the score ignores for a sector is blank here too: FCF % for Financials and Utilities, P/E and PEG for Real Estate. Dual share classes (e.g. GOOGL/GOOG) count once. Equal-weighted (each stock counts once).';
 
 function finiteNum(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
@@ -340,6 +387,7 @@ function renderTabs() {
 
 function render() {
   if (!DATA) return;
+  COLS = DATA.scoring_version === 'v2' ? V2_COLS : V1_COLS;
   renderTabs();
   const top = DATA.top || 5;
   if (current === 'Overview' || !DATA.sectors[current]) {
@@ -351,6 +399,7 @@ function render() {
       return `<div class="card" data-s="${esc(s)}"><h3>${esc(s)}</h3>
         <div class="big">${esc(r.ticker)} <span class="small">${esc(r.name)}</span>${flagsHtml(r)}</div>
         <div>Score <b>${fmt(r.composite, 1)}</b> · Upside ${upsideHtml(r)} · Fwd P/E ${fmt(r.forward_pe, 1)}</div>
+        ${DATA.scoring_version === 'v2' ? `<div class="small blocks">Value <b>${fmt(r.blk_value, 0)}</b> · Quality <b>${fmt(r.blk_quality, 0)}</b> · Momentum <b>${fmt(r.blk_momentum, 0)}</b> · Yield <b>${fmt(r.blk_yield, 0)}</b></div>` : ''}
         <div class="small">Next: ${rest || '—'}</div>
         ${medianLine(sectorStats(s, rows))}</div>`;
     }).join('');
@@ -369,14 +418,17 @@ function render() {
     <tbody>${shown.map(r => `<tr class="${r.sector_rank && r.sector_rank <= top ? 'top' : ''}">${COLS.map(([k]) => cell(r, k)).join('')}</tr>`).join('')}
     ${statRow('average', st)}${statRow('median', st)}</tbody></table></div>
     <p class="meta stats-note">${esc(note)}</p>
-    <p class="meta stats-note"><span class="tag ext">⚠ extreme</span> upside over +50%: historically the least reliable calls, capped at +50% in the score. <span class="tag few">n&lt;5</span> fewer than 5 price targets: shown but not scored. <span class="tag few">†</span> mean target (no median available). <span class="tag ext">peak?</span> forward EPS over 2x trailing or forward P/E under 5. <span class="tag warn">GAAP gap</span> forward EPS over 3x trailing GAAP. <span class="tag bad">neg. book</span> negative equity, ranked worst on P/B. <span class="tag hold">held</span> kept in the top 5 by the rank buffer. <span class="tag warn">stale</span> reused the previous fetch. Greyed cells are not scored for that sector. Upside is a tie-breaker (about 5% of the score) and is ranked only against stocks in the same sector.</p>`;
+    ${DATA.scoring_version === 'v2' ? `<p class="meta stats-note"><b>Scoring v2 (ESTIMATES):</b> Score = Value 45% + Quality 30% + Momentum/revisions 20% + Shareholder yield 5%. Each block is a percentile within the stock's GICS industry group (or sector when the group has under 15 names). A missing metric inside a block counts as the 25th percentile; a stock needs 2 of the 3 main blocks. P/E, PEG, P/S, dividend yield and analyst upside are shown for context only.</p>` : ''}
+    <p class="meta stats-note"><span class="tag ext">⚠ extreme</span> upside over +50%: historically the least reliable calls, capped at +50% in the score. <span class="tag few">n&lt;5</span> fewer than 5 price targets: shown but not scored. <span class="tag few">†</span> mean target (no median available). <span class="tag ext">peak?</span> forward EPS over 2x trailing or forward P/E under 5. <span class="tag warn">GAAP gap</span> forward EPS over 3x trailing GAAP. <span class="tag bad">neg. book</span> negative equity, ranked worst on P/B. <span class="tag hold">held</span> kept in the top 5 by the rank buffer.${DATA.scoring_version === 'v2' ? ' <span class="tag bad">distress</span> Altman Z under 1.81 plus weak debt service: shown but kept out of the top 5. <span class="tag few">low Z</span> Z under 1.81 only: display. <span class="tag warn">falling knife</span> bottom 10% on 12-1 momentum. <span class="tag few">thin data</span> fewer than 2 of 3 main blocks: unranked. <span class="tag warn">gap vs peers</span> / <span class="tag warn">gap vs history</span> implied growth (forward / trailing EPS) far above the industry or the stock\'s own record: display only (hover any earnings flag for the peer median and percentile).' : ''} <span class="tag warn">stale</span> reused the previous fetch. Greyed cells are not scored for that sector. Upside is a tie-breaker (about 5% of the score) and is ranked only against stocks in the same sector.</p>`;
   $('toggleAll').onclick = () => { showAll[current] = !showAll[current]; render(); };
 }
 
 function renderMeta() {
   if (!DATA) return;
   $('updated').textContent = fmtET(DATA.generated_at);
-  const w = Object.entries(DATA.weights || {}).map(([k, v]) => `${k}=${v}`).join(', ');
+  const w = DATA.scoring_version === 'v2'
+    ? 'scoring v2 blocks ' + Object.entries(DATA.v2_block_weights || {}).map(([k, v]) => `${k} ${v}%`).join(', ') + ` (momentum as of ${DATA.momentum_as_of_month || 'N/A'})`
+    : Object.entries(DATA.weights || {}).map(([k, v]) => `${k}=${v}`).join(', ');
   $('foot').innerHTML = `Universe: ${esc(DATA.universe)} · ${DATA.universe_size} tickers · ${DATA.scored} scored · ${DATA.errors_count} fetch errors · run ${DATA.run_seconds}s.
     Fundamentals/analyst targets cached ${DATA.fundamentals_ttl_hours}h; prices refreshed every cycle.<br>Weights: ${esc(w)}.<br>
     Data: Yahoo Finance via yfinance (unofficial, delayed). Not financial advice. Blank/N/A = data not available.`;

@@ -37,6 +37,9 @@ STAT_FIELDS = (
     "num_analysts",
     "upside_pct",
     "market_cap_b",
+    # scoring v2 display columns (absent in v1 data, so skipped there)
+    "blk_value", "blk_quality", "blk_momentum", "blk_yield", "ev_ebit", "m_roic", "m_resid_mom", "m_eps_rev",
+    "m_sh_yield", "altman_z",
 )
 
 # Display rounding, matching screener.output.ROUND plus nearby columns.

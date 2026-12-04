@@ -20,7 +20,7 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -55,6 +55,7 @@ jobs:
             cache
             output/volume.json
             state/prev_top5.json
+            state/prev_top5_v2.json
           key: screener-cache-${{ github.run_id }}
           restore-keys: |
             screener-cache-
@@ -69,8 +70,12 @@ jobs:
             echo "volume.json fresh enough; skipping"
           fi
 
+      # Scoring version: v1 unless the repo variable BLINK_SCORING is set to v2 (Settings -> Variables -> Actions).
+      # v2 also fetches statements (weekly / after earnings), EPS trend (daily) and 40 months of prices (daily).
       - name: Refresh rankings (prices every run; fundamentals only when older than 6 h)
         if: steps.guard.outputs.go == 'true'
+        env:
+          BLINK_SCORING: ${{ vars.BLINK_SCORING || 'v1' }}
         run: python -m screener run --no-volume
 
       - name: Quality gate

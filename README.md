@@ -282,6 +282,57 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 ## Round 1 fixes (Dec 4, 2026): what changed and why
 From the team critique: sector-appropriate metrics (above); negative book equity penalized and flagged; missing dividend is missing; PEG sanity; price-target counting for the 5-target rule; flags on the dashboard (`peak?` forward EPS over 2x trailing or forward P/E under 5, `GAAP gap` forward EPS over 3x trailing GAAP, `neg. book`, `stale`, `held`); a stale-cache cap (a fallback record older than 24 h, or one that spans an earnings date, is not used, and a fresh record that spans an earnings date is refetched); fundamentals age per row (hover the ticker); a **rank buffer** (a challenger must beat the incumbent #5 by 1.0 composite point to enter the top 5; the previous top 5 is kept in `state/prev_top5.json` locally and in the Actions cache on the live site; the first run after a cache reset has no buffer); and dual share classes (GOOGL/GOOG, FOXA/FOX, NWSA/NWS) counted once (the first listed class is kept). yfinance is pinned to 1.8.0 because the field units and the upgrades/downgrades feed vary between versions. Not yet done: the quality, momentum and revisions blocks.
 
+## Scoring v2 (built Dec 2026, OFF by default)
+Switched on with `BLINK_SCORING=v2` (environment) locally, or the repo variable `BLINK_SCORING=v2` for the live site
+(Settings -> Secrets and variables -> Actions -> Variables). Without it everything runs the v1 scoring above.
+All weights and metric sets live in `config.py` (`V2_*`); the code is `screener/scoring_v2.py` and `screener/data_v2.py`.
+
+**Blocks** (each metric is a percentile, 0-100, within the stock's GICS industry group when that group has at least
+15 S&P 500 names, otherwise within its GICS sector; blocks average their metrics; composite = weighted mean of blocks):
+
+| Block | Weight | Metrics (default) | Financials | Real Estate | Utilities |
+|---|---|---|---|---|---|
+| Value | 45% | EBIT/EV (EBITDA/EV if no EBIT), forward E/P, FCF yield | forward E/P, B/P (negative book = worst) | EBITDA/EV, approx. FFO yield | EBIT/EV, forward E/P |
+| Quality | 30% | gross profit/assets, ROIC, accruals (low good), net debt/EBITDA (x0.5), interest cover (x0.5) | ROE, equity/assets | as default | as default |
+| Momentum / revisions | 20% | 12-1 residual momentum (x2), 90-day % change in FY0/FY1 consensus EPS, 30-day revision breadth | same | same | same |
+| Shareholder yield | 5% | (dividends + buybacks - issuance) / market cap, TTM | same | same | same |
+
+- Yields rather than multiples (E/P, EBIT/EV) so negative earnings rank low without special cases.
+- Trailing P/E, PEG, P/S, dividend yield and analyst upside are display columns only (0 weight).
+- **Missing data:** a missing metric inside a block scores the 25th percentile, as long as the block has at least one
+  real metric; a block with no real metric is missing. A stock needs 2 of the 3 main blocks (value, quality, momentum),
+  otherwise it is unranked and flagged `thin data`. A missing yield block counts as 25.
+- **Flags:** round-1 flags plus `distress` (Altman Z under 1.81 *confirmed* by weak debt service: interest cover under
+  3x, net debt/EBITDA over 4x, or EBIT at or below 0; non-financials, and not Utilities or Real Estate, where the
+  manufacturing-fitted model flags most healthy companies; an unconfirmed Z under 1.81 shows a display-only `low Z`) and `falling knife` (bottom 10% of the universe on
+  raw 12-1 momentum). Distress names are shown but ranked after every non-distress name, so they never make the top 5,
+  and the rank buffer never holds them.
+- **Trailing-vs-forward gap, relative (display only, no score weight):** implied growth g = forward EPS / trailing
+  EPS (= trailing P/E / forward P/E). `gap vs peers` when g is above the peers' 90th percentile or above 2x their
+  median (and g >= 1.25); peers = GICS sub-industry with at least 8 valid names, else industry group, else sector.
+  `gap vs history` when g is at least 1.5x the stock's median annual EPS growth over the last ~4 fiscal years and above
+  its best year (needs 2+ year-on-year ratios with positive EPS). Daily g snapshots are kept in
+  `cache/v2/g_snapshots.json` so a true trailing-vs-forward history builds up. The absolute `peak?` and `GAAP gap`
+  flags stay, and every earnings flag's tooltip shows g, the peer median and 90th percentile, the stock's percentile and
+  its own history. Research: La Porta (1996) J. Finance 51(5); Chan, Karceski & Lakonishok (2003) J. Finance 58(2);
+  Bradshaw & Sloan (2002) JAR 40(1).
+- **Residual momentum:** monthly returns over the last 36 complete months regressed on SPY; the score is the sum of the
+  residuals for months t-12..t-2 divided by their standard deviation (the beta is estimated on the same window).
+- **Estimate revisions:** from yfinance `eps_trend` (consensus EPS now vs 90 days ago) and `eps_revisions`
+  (analysts revising up vs down in the last 30 days). No snapshots needed: Yahoo already gives the history.
+- **Data cost:** statements (TTM income statement and cash flow, quarterly balance sheet) are cached 7 days and refetched
+  after an earnings date; EPS trend/revisions 24 h; 40 months of daily prices once a day. The first v2 run fetches
+  everything (~5 calls per ticker, about 15 minutes); the workflow timeout is 45 minutes.
+- **Caveats (ESTIMATES):** all inputs come from Yahoo via yfinance (no point-in-time history, no restatement control);
+  approximate FFO is NI + D&A + the cash-flow gain/loss adjustment, not Nareit FFO; the scoring is not backtested.
+
+Sources: Novy-Marx (2013) "The other side of value", JFE 108(1); Asness, Frazzini & Pedersen (2019) "Quality minus
+junk", RAST 24; Sloan (1996) accruals, Accounting Review 71(3); Piotroski (2000) JAR 38; Altman (1968) J. Finance 23(4);
+Loughran & Wellman (2011) enterprise multiple, JFQA 46(6); Blitz, Huij & Martens (2011) residual momentum, J. Empirical
+Finance 18(3); Jegadeesh & Titman (1993) J. Finance 48(1); Gleason & Lee (2003) revisions, Accounting Review 78(1);
+Boudoukh, Michaely, Richardson & Roberts (2007) shareholder yield, J. Finance 62(2); Asness, Moskowitz & Pedersen (2013)
+"Value and momentum everywhere", J. Finance 68(3); Damodaran (2009) valuing financial firms; Nareit on FFO.
+
 ## Tests
 ```bash
 python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler

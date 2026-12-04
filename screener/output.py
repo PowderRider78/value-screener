@@ -11,8 +11,17 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 COLS = ["sector", "sector_rank", "ticker", "name", "price", "composite", "coverage", "trailing_pe",
         "forward_pe", "price_to_book", "price_to_sales", "peg", "dividend_yield", "fcf_yield",
         "analyst_target", "target_basis", "num_analysts", "num_targets", "flags", "fund_age_h", "upside_pct", "upside_flag", "recommendation", "market_cap_b",
-        "sub_industry", "data_source"]
-ROUND = {"trailing_pe": 2, "forward_pe": 2, "price_to_book": 2, "price_to_sales": 2, "peg": 2,
+        "sub_industry", "data_source",
+        # scoring v2 (present only when BLINK_SCORING=v2)
+        "blk_value", "blk_quality", "blk_momentum", "blk_yield", "blocks_present", "peer_group", "ev_ebit", "altman_z",
+        "mom_12_1", "m_ebit_ev", "m_fwd_ey", "m_gpa", "m_roic", "m_roe", "m_accruals", "m_nd_ebitda", "m_int_cov",
+        "m_eq_assets", "g_implied", "g_peer", "g_peer_n", "g_peer_med", "g_peer_p90", "g_peer_pct", "g_hist_med",
+        "g_hist_max", "g_hist_n", "m_resid_mom", "m_eps_rev", "m_rev_breadth", "m_sh_yield", "m_ffo_yield", "m_ebitda_ev", "m_bp"]
+ROUND = {"blk_value": 1, "blk_quality": 1, "blk_momentum": 1, "blk_yield": 1, "ev_ebit": 1, "altman_z": 2,
+         "mom_12_1": 3, "m_ebit_ev": 4, "m_fwd_ey": 4, "m_gpa": 3, "m_roic": 3, "m_roe": 3, "m_accruals": 3,
+         "m_nd_ebitda": 2, "m_int_cov": 1, "m_eq_assets": 3, "m_resid_mom": 2, "m_eps_rev": 2, "m_rev_breadth": 2,
+         "m_sh_yield": 4, "g_implied": 2, "g_peer_med": 2, "g_peer_p90": 2, "g_hist_med": 2, "g_hist_max": 2, "m_ffo_yield": 4, "m_ebitda_ev": 4, "m_bp": 3,
+         "trailing_pe": 2, "forward_pe": 2, "price_to_book": 2, "price_to_sales": 2, "peg": 2,
          "dividend_yield": 2, "fcf_yield": 2, "upside_pct": 1, "analyst_target": 2}
 
 
@@ -89,6 +98,10 @@ def write_outputs(df, meta, top=5, console=True, out=OUTPUT_DIR):
     payload["errors_count"] = len(meta.get("errors", {}))
     payload["sector_stats"] = sector_stats(df)
     payload["sector_stats_note"] = STATS_NOTE
+    if meta.get("scoring_version") == "v2":
+        from .config import V2_METRICS, V2_SECTOR_METRICS
+        payload["v2_metrics"] = {k: list(v) for k, v in V2_METRICS.items()}
+        payload["v2_sector_metrics"] = V2_SECTOR_METRICS
     payload["sector_excluded"] = SECTOR_EXCLUDED
     payload["sector_excluded_why"] = SECTOR_EXCLUDED_WHY
     data = dumps(payload)

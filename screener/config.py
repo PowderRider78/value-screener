@@ -137,3 +137,80 @@ def parse_weights(spec):
                 raise SystemExit(f"Unknown weight '{k}'. Valid: {', '.join(METRICS)}")
             w[k] = float(v)
     return w
+
+
+# ==============================================================================================================
+# Scoring v2 (Dec 2026 rebuild). OFF unless BLINK_SCORING=v2 (env) or SCORING_VERSION below is changed to "v2".
+# The live site and the box scheduler stay on v1 until Matt approves.
+# ==============================================================================================================
+import os as _os
+SCORING_VERSION = _os.environ.get("BLINK_SCORING", "v1").strip().lower()
+if SCORING_VERSION not in ("v1", "v2"):
+    SCORING_VERSION = "v1"
+
+# Block weights (sum 100). Value and momentum are negatively correlated (Asness, Moskowitz & Pedersen 2013,
+# "Value and Momentum Everywhere", J. Finance 68(3)); value and profitability are complementary (Novy-Marx 2013).
+V2_BLOCK_WEIGHTS = {"value": 45, "quality": 30, "momentum": 20, "yield": 5}
+V2_MAIN_BLOCKS = ("value", "quality", "momentum")   # a stock needs >= V2_MIN_BLOCKS of these, else unranked
+V2_MIN_BLOCKS = 2
+V2_IMPUTE_PCT = 25.0          # a missing metric inside a block that has at least one real metric scores this
+V2_GROUP_MIN = 15             # rank within the GICS industry group when it has >= 15 names, else within the sector
+
+# metric -> (block, direction, weight inside the block). Directions: "high" = higher is better.
+V2_METRICS = {
+    # VALUE (equal-weighted). Yields, not multiples, so negative earnings rank low naturally.
+    "ebit_ev":     ("value", "high", 1.0),   # EBIT / EV (EBITDA / EV if EBIT missing). Loughran & Wellman (2011), JFQA 46(6)
+    "ebitda_ev":   ("value", "high", 1.0),   # Real Estate only (depreciation distorts EBIT)
+    "fwd_ey":      ("value", "high", 1.0),   # forward E/P = forward EPS / price
+    "fcf_yield":   ("value", "high", 1.0),   # FCF / market cap (not Financials, Utilities, Real Estate)
+    "bp":          ("value", "high", 1.0),   # book / price, Financials only (paired with ROE in quality)
+    "ffo_yield":   ("value", "high", 1.0),   # approx. FFO (NI + D&A - gains on property sales) / market cap, REITs
+    # QUALITY
+    "gpa":         ("quality", "high", 1.0),  # gross profit / total assets. Novy-Marx (2013), JFE 108(1)
+    "roic":        ("quality", "high", 1.0),  # EBIT x (1 - tax) / invested capital
+    "roe":         ("quality", "high", 1.0),  # net income / avg equity (Financials)
+    "accruals":    ("quality", "low", 1.0),   # (NI - CFO) / avg assets, low is good. Sloan (1996), Acc. Review 71(3)
+    "nd_ebitda":   ("quality", "low", 0.5),   # net debt / EBITDA (leverage)
+    "int_cov":     ("quality", "high", 0.5),  # EBIT / interest expense (capped at 100)
+    "eq_assets":   ("quality", "high", 1.0),  # equity / total assets (Financials)
+    # MOMENTUM / REVISIONS
+    "resid_mom":   ("momentum", "high", 2.0), # 12-1 residual momentum. Blitz, Huij & Martens (2011), J. Emp. Fin. 18(3)
+    "eps_rev":     ("momentum", "high", 1.0), # % change in FY0/FY1 consensus EPS over 90 days. Gleason & Lee (2003)
+    "rev_breadth": ("momentum", "high", 1.0), # (up - down revisions, last 30 days) / analysts
+    # SHAREHOLDER YIELD. Boudoukh, Michaely, Richardson & Roberts (2007), J. Finance 62(2)
+    "sh_yield":    ("yield", "high", 1.0),    # (dividends + buybacks - issuance) / market cap, TTM
+}
+_V2_DEFAULT = ["ebit_ev", "fwd_ey", "fcf_yield", "gpa", "roic", "accruals", "nd_ebitda", "int_cov",
+               "resid_mom", "eps_rev", "rev_breadth", "sh_yield"]
+V2_SECTOR_METRICS = {
+    "default": _V2_DEFAULT,
+    # banks/insurers: no EV/EBIT, FCF, GP/A, accruals or net debt (debt is their raw material). Damodaran (2009)
+    "Financials": ["fwd_ey", "bp", "roe", "eq_assets", "resid_mom", "eps_rev", "rev_breadth", "sh_yield"],
+    # regulated capex makes FCF structurally negative (round-1 rule)
+    "Utilities": [m for m in _V2_DEFAULT if m != "fcf_yield"],
+    # REITs: GAAP earnings distorted by depreciation (Nareit, FFO); E/P and EBIT/EV replaced by EBITDA/EV and FFO yield
+    "Real Estate": ["ebitda_ev", "ffo_yield", "gpa", "roic", "accruals", "nd_ebitda", "int_cov",
+                    "resid_mom", "eps_rev", "rev_breadth", "sh_yield"],
+}
+# Altman (1968) Z-score < 1.81 = distress zone. Applied to non-financials; shown but not allowed in the top 5.
+# Not applied to Utilities and Real Estate: the model was fitted on manufacturers, and regulated / property balance
+# sheets (low asset turnover, high leverage) put most healthy utilities and REITs in the "distress" zone.
+V2_DISTRESS_Z = 1.81
+V2_DISTRESS_SKIP_SECTORS = ("Financials", "Utilities", "Real Estate")
+# Confirmation: Z < 1.81 counts as distress only with weak debt service too (interest cover < 3x, net debt/EBITDA
+# > 4x, or EBIT <= 0). Z alone flags most capital-heavy telecom/cable names (CMCSA, VZ, T, TMUS had Z 0.8-1.6 on
+# Dec 4, 2026 with interest cover above 3x). An unconfirmed Z < 1.81 shows the display-only "low Z" flag instead.
+V2_DISTRESS_MAX_COVER = 3.0
+V2_DISTRESS_MIN_ND_EBITDA = 4.0
+V2_KNIFE_DECILE = 0.10        # bottom 10% of raw 12-1 momentum across the universe: "falling knife" flag (display)
+
+# Trailing-vs-forward gap, RELATIVE (display-only flag, no score weight). g = forward EPS / trailing EPS
+# (= trailing P/E / forward P/E), the growth the forward multiple assumes. Peers: GICS sub-industry when it has
+# >= 8 stocks with a valid g, else the industry group, else the sector. La Porta (1996) and Chan, Karceski &
+# Lakonishok (2003): high expected growth tends to be over-extrapolated; Bradshaw & Sloan (2002): GAAP vs Street EPS.
+GAP_PEER_MIN_SUB = 8
+GAP_PEER_PCTL = 0.90          # "gap vs peers": g above the peers' 90th percentile ...
+GAP_PEER_MED_MULT = 2.0       # ... or above 2x the peer median
+GAP_MIN_G = 1.25              # and g at least 1.25 (25% implied growth), so a tight industry does not flag 1.1x
+GAP_HIST_MULT = 1.5           # "gap vs history": g >= 1.5x the stock's median annual EPS growth, above its best year,
+GAP_HIST_MIN_YEARS = 2        # with at least 2 year-on-year ratios (positive EPS both years)
