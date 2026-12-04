@@ -38,6 +38,10 @@ th{color:var(--muted);font-weight:600;font-size:12px;position:sticky;top:0;backg
 td.l,th.l{text-align:left}
 tr.top td{background:rgba(34,197,94,.06)}
 tr.top td:first-child{box-shadow:inset 3px 0 var(--green)}
+.tag{display:inline-block;font-size:10.5px;line-height:15px;padding:0 5px;border-radius:999px;margin-left:4px;font-style:normal;font-weight:650;cursor:help}
+.tag.ext{background:#78350f;color:#fde68a;border:1px solid #b45309}
+.tag.few{background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
+.dim{opacity:.6}
 tr.stat td{font-style:italic;color:var(--muted);background:rgba(2,6,23,.45);border-bottom:1px solid var(--line)}
 tr.stat.average td{border-top:2px solid #3d4f6f}
 tr.stat .score{font-weight:600;color:var(--muted)}
@@ -195,9 +199,9 @@ const COLS = [
   ['price_to_book','P/B','Price / book'],['price_to_sales','P/S','Price / trailing-12-month sales'],
   ['peg','PEG','Trailing PEG ratio'],['dividend_yield','Div %','Dividend yield (0 = no dividend)'],
   ['fcf_yield','FCF %','Free-cash-flow yield = FCF / market cap'],
-  ['analyst_target','Target','Mean analyst price target (Yahoo)'],
+  ['analyst_target','Target','Median analyst price target (Yahoo). † = mean, used when no median is available'],
   ['num_analysts','# An.','Number of analysts'],
-  ['upside_pct','Upside','Implied upside/downside to mean target']];
+  ['upside_pct','Upside','Implied upside/downside to the median target. Scored only with 5+ analysts (n<5 = excluded), capped at +50% (⚠ = extreme, historically least reliable), ranked within the sector, weight about 5%']];
 let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, netOk = true;
 
 const $ = (id) => document.getElementById(id);
@@ -215,6 +219,16 @@ function big(v, prefix='') {
 }
 function pct(v) { return v === null || v === undefined ? na : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span>`; }
 
+const EXTREME_TIP = 'Extreme upside — historically least reliable (targets implying 70%+ upside were met under 25% of the time). Capped at +50% in the score.';
+const FEW_TIP = 'Fewer than 5 analysts: upside is shown but excluded from the score (other metrics re-weighted).';
+function upsideHtml(r) {
+  const v = r.upside_pct;
+  if (v === null || v === undefined || Number.isNaN(v)) return na;
+  if (r.upside_flag === 'few') return `<span class="dim">${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%</span><span class="tag few" title="${esc(FEW_TIP)}">n&lt;5</span>`;
+  if (r.upside_flag === 'extreme') return `${pct(v)}<span class="tag ext" title="${esc(EXTREME_TIP)}">⚠ extreme</span>`;
+  return pct(v);
+}
+
 function cell(r, k) {
   const v = r[k];
   switch (k) {
@@ -222,10 +236,11 @@ function cell(r, k) {
     case 'ticker': return `<td class="l"><b>${esc(v)}</b></td>`;
     case 'name': return `<td class="l name" title="${esc(v)}">${esc(v)}</td>`;
     case 'composite': return `<td class="score">${fmt(v, 1)}</td>`;
-    case 'upside_pct': return `<td>${pct(v)}</td>`;
+    case 'upside_pct': return `<td>${upsideHtml(r)}</td>`;
     case 'dividend_yield': case 'fcf_yield': return `<td>${fmt(v, 2, '%')}</td>`;
     case 'num_analysts': return `<td>${v ?? na}</td>`;
-    case 'price': case 'analyst_target': return `<td>${v == null ? na : '$' + Number(v).toFixed(2)}</td>`;
+    case 'price': return `<td>${v == null ? na : '$' + Number(v).toFixed(2)}</td>`;
+    case 'analyst_target': return `<td>${v == null ? na : '$' + Number(v).toFixed(2)}${r.target_basis === 'mean' ? '<span class="tag few" title="Mean target: no median available from Yahoo for this stock">†</span>' : ''}</td>`;
     default: return `<td>${fmt(v, k === 'peg' ? 2 : 1)}</td>`;
   }
 }
@@ -233,14 +248,17 @@ function cell(r, k) {
 const PE_AVG_MAX = 100, PEG_AVG_MAX = 10, MIN_STAT_N = 3, MIN_STAT_COV = 0.5;
 const FCF_BLANK_SECTORS = {Financials: true};
 const STAT_FIELDS = ['price','composite','trailing_pe','forward_pe','price_to_book','price_to_sales','peg','dividend_yield','fcf_yield','analyst_target','num_analysts','upside_pct','market_cap_b'];
-const STATS_NOTE = 'Average and median are over every S&P 500 stock in the sector, not just the rows above. Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10. The median uses every non-blank value and is the better guide when a few stocks have extreme multiples. FCF % is left blank for Financials, where it is not a meaningful yardstick. Figures are equal-weighted (each stock counts once).';
+const STATS_NOTE = 'Average and median are over every S&P 500 stock in the sector, not just the rows above. Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10. The median uses every non-blank value and is the better guide when a few stocks have extreme multiples. Upside uses only stocks with at least 5 analysts (target = median analyst target); its average caps each stock at +50%, its median does not. FCF % is left blank for Financials, where it is not a meaningful yardstick. Equal-weighted (each stock counts once).';
 
 function finiteNum(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
-function metricVals(rows, key) { return rows.map(r => finiteNum(r[key])).filter(v => v !== null); }
+function metricVals(rows, key) {
+  return rows.filter(r => !(key === 'upside_pct' && r.upside_flag === 'few')).map(r => finiteNum(r[key])).filter(v => v !== null);
+}
 function avgSubset(key, vals) {
   if (key === 'trailing_pe' || key === 'forward_pe') return vals.filter(v => v > 0 && v <= PE_AVG_MAX);
   if (key === 'peg') return vals.filter(v => v > 0 && v <= PEG_AVG_MAX);
   if (key === 'price_to_book' || key === 'price_to_sales') return vals.filter(v => v > 0);
+  if (key === 'upside_pct') return vals.map(v => Math.min(v, 50));
   return vals.slice();
 }
 function medianOf(vals) {
@@ -310,7 +328,7 @@ function render() {
       const rest = rows.filter(x => x.sector_rank > 1 && x.sector_rank <= top).map(x => esc(x.ticker)).join(' · ');
       return `<div class="card" data-s="${esc(s)}"><h3>${esc(s)}</h3>
         <div class="big">${esc(r.ticker)} <span class="small">${esc(r.name)}</span></div>
-        <div>Score <b>${fmt(r.composite, 1)}</b> · Upside ${pct(r.upside_pct)} · Fwd P/E ${fmt(r.forward_pe, 1)}</div>
+        <div>Score <b>${fmt(r.composite, 1)}</b> · Upside ${upsideHtml(r)} · Fwd P/E ${fmt(r.forward_pe, 1)}</div>
         <div class="small">Next: ${rest || '—'}</div>
         ${medianLine(sectorStats(s, rows))}</div>`;
     }).join('');
@@ -328,7 +346,8 @@ function render() {
     <div class="tablewrap"><table><thead><tr>${COLS.map(([k, l, t]) => `<th class="${['ticker','name'].includes(k) ? 'l' : ''}" title="${esc(t)}">${l}</th>`).join('')}</tr></thead>
     <tbody>${shown.map(r => `<tr class="${r.sector_rank && r.sector_rank <= top ? 'top' : ''}">${COLS.map(([k]) => cell(r, k)).join('')}</tr>`).join('')}
     ${statRow('average', st)}${statRow('median', st)}</tbody></table></div>
-    <p class="meta stats-note">${esc(note)}</p>`;
+    <p class="meta stats-note">${esc(note)}</p>
+    <p class="meta stats-note"><span class="tag ext">⚠ extreme</span> upside over +50%: historically the least reliable calls, capped at +50% in the score. <span class="tag few">n&lt;5</span> fewer than 5 analysts: shown but not scored. <span class="tag few">†</span> mean target (no median available). Upside is a tie-breaker (about 5% of the score) and is ranked only against stocks in the same sector.</p>`;
   $('toggleAll').onclick = () => { showAll[current] = !showAll[current]; render(); };
 }
 

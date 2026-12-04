@@ -21,7 +21,7 @@ Requires Python 3.10+ (tested on 3.13). No API keys are needed.
 python -m screener run                                  # one-shot, full S&P 500 (~3-4 min cold, seconds when cached)
 python -m screener run --limit-per-sector 5             # quick run: 5 names per sector
 python -m screener run --sectors "Technology,Energy" --top 10
-python -m screener run --weights "forward_pe=2,upside_pct=2,dividend_yield=0"   # or --weights weights.json
+python -m screener run --weights "forward_pe=2,upside_pct=0.5,dividend_yield=0"   # or --weights weights.json
 python -m screener run --universe my_list.csv           # CSV with columns ticker,sector[,name]
 python -m screener run --universe "AAPL,XOM,JPM"        # S&P tickers (sector looked up)
 python -m screener run --force                          # ignore the fundamentals cache
@@ -156,20 +156,49 @@ Nobody publishes buy volume vs sell volume (every trade has a buyer and a seller
 | PEG | lower | `trailingPegRatio` (falls back to `pegRatio`) |
 | Dividend yield | higher | `dividendYield` (%). If missing, the stock pays no dividend, so it's set to 0%. |
 | FCF yield | higher | `freeCashflow / marketCap` (%) |
-| Implied upside | higher | `targetMeanPrice / price − 1`, where the target is the mean analyst price target |
+| Implied upside | higher | `targetMedianPrice / price − 1` (the median analyst target; falls back to `targetMeanPrice`, marked †). Scored only with ≥5 analysts, capped at +50%. See *How targets are used*. |
 
 **Composite score:**
 1. Each metric is turned into a **percentile rank within the sector** (0–100, where 100 is best). Multiples are ranked ascending and yields and upside descending.
 2. **Negative or zero earnings** (EPS ≤ 0, or a non-positive P/E or PEG) score **0** on that metric. They are not treated as missing, which would flatter loss-makers.
 3. **Missing data** (for example, banks have no P/S or FCF) is excluded, and the remaining weights are renormalized. A stock whose available metrics cover less than 50% of the total weight is left unranked.
 4. Composite = the weighted average of the percentiles. Default weights:
-   - `forward_pe` 1.5, `fcf_yield` 1.5, `upside_pct` 1.5
-   - `trailing_pe` 1, `price_to_book` 1, `price_to_sales` 1, `peg` 1
+   - `forward_pe` 1.725, `fcf_yield` 1.725
+   - `trailing_pe` 1.15, `price_to_book` 1.15, `price_to_sales` 1.15, `peg` 1.15
    - `dividend_yield` 0.75
+   - `upside_pct` 0.45 (about 5% of the total, a tie-breaker)
    - Override them with `--weights`.
 5. Stocks are ranked by composite within each sector. The top N (default 5) are highlighted.
 
-**Sector average and median:** each sector tab shows two summary rows under the table, labeled Sector average (n=…) and Sector median (n=…), for every numeric column. They are computed over the full S&P 500 sector, not just the top 5, and are stored in `rankings.json` (`sector_stats`) so they refresh with every run. Blanks are skipped. The average drops trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10, so a few extreme multiples cannot pull the mean. The median uses every non-blank value and is the better guide when the distribution is skewed. FCF yield is left blank for Financials, where it is not a meaningful yardstick. Figures are equal-weighted (each stock counts once), not weighted by market cap. A short footnote under the table explains this. Overview cards also show the sector median for forward P/E, FCF yield (when meaningful) and implied upside.
+**How targets are used** (changed Dec 4, 2026). Analyst price targets are a weak forecast of the actual price, but a useful way to rank stocks against their own sector peers, so blink treats upside as a tie-breaker:
+1. **Median target.** The target and upside use Yahoo's median analyst target, which one outlier analyst can't drag around. If a stock has no median, the mean is used and the cell is marked †.
+2. **At least 5 analysts.** With fewer, the upside is still shown but marked `n<5` and left out of the score. It is treated as missing, so the other metrics are re-weighted.
+3. **Extreme upside is flagged and capped.** Upside over +50% gets a ⚠ badge ("Extreme upside — historically least reliable"), and the score uses at most +50%.
+4. **Within-sector only.** Upside is turned into a percentile among the stocks in the same sector, like every other metric, never against the whole index.
+5. **Weight about 5%.** Upside's weight went from 1.5 (16% of the total) to 0.45 (4.9%). The 1.05 it gave up was spread in proportion over forward P/E, trailing P/E, P/B, P/S, PEG and FCF yield (each ×1.15). Dividend yield is unchanged and the total is still 9.25.
+
+| Metric | Old weight | New weight |
+|---|---|---|
+| Trailing P/E | 1.0 | 1.15 |
+| Forward P/E | 1.5 | 1.725 |
+| P/B | 1.0 | 1.15 |
+| P/S | 1.0 | 1.15 |
+| PEG | 1.0 | 1.15 |
+| Dividend yield | 0.75 | 0.75 |
+| FCF yield | 1.5 | 1.725 |
+| Implied upside | 1.5 | 0.45 |
+
+Why: Bradshaw, Brown & Huang (2013) found only 38% of 12-month targets were met at 12 months, with targets about 15% too optimistic on average, and that targets implying 70%+ upside were met less than a quarter of the time. Da & Schaumburg (2011) found that ranking stocks by target-implied upside *within each sector* does carry information. Sources:
+- Bradshaw, Brown & Huang (2013), "Do sell-side analysts exhibit differential target price forecasting ability?", Review of Accounting Studies: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=698581
+- Asquith, Mikhail & Au (2005), "Information content of equity analyst reports", Journal of Financial Economics: https://doi.org/10.1016/j.jfineco.2004.01.002
+- Brav & Lehavy (2003), "An empirical analysis of analysts' target prices", Journal of Finance: https://doi.org/10.1111/1540-6261.00593
+- Bonini, Zanetti, Bianchini & Salvi (2010), "Target price accuracy in equity research", Journal of Business Finance & Accounting: https://onlinelibrary.wiley.com/doi/10.1111/j.1468-5957.2010.02209.x
+- Da & Schaumburg (2011), "Relative valuation and analyst target price forecasts", Journal of Financial Markets: https://academicweb.nd.edu/~zda/TargetPrice.pdf
+- FactSet, target accuracy: https://insight.factset.com/do-industry-analysts-believe-the-sp-500-will-close-above-8000-in-2026
+
+Cached fundamentals written before this change have no median target, so the first run after upgrading re-fetches them once.
+
+**Sector average and median:** each sector tab shows two summary rows under the table, labeled Sector average (n=…) and Sector median (n=…), for every numeric column. They are computed over the full S&P 500 sector, not just the top 5, and are stored in `rankings.json` (`sector_stats`) so they refresh with every run. Blanks are skipped. The average drops trailing/forward P/E at or below 0 or above 100, and PEG at or below 0 or above 10, so a few extreme multiples cannot pull the mean. The median uses every non-blank value and is the better guide when the distribution is skewed. FCF yield is left blank for Financials, where it is not a meaningful yardstick. Figures are equal-weighted (each stock counts once), not weighted by market cap. The upside average and median use only stocks with at least 5 analysts, and the upside average caps each stock at +50% (the median doesn't). A short footnote and a key for the ⚠, n<5 and † marks sit under the table. Overview cards also show the sector median for forward P/E, FCF yield (when meaningful) and implied upside.
 
 **Fresh price, cached fundamentals:** fundamentals are cached, but prices refresh every cycle. Price-based ratios are rescaled by `fresh price / price when fundamentals were fetched`, so P/E and the yields stay consistent with the live price.
 
@@ -226,7 +255,7 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 
 | Source | Used for | Key | Limits / notes |
 |---|---|---|---|
-| Yahoo Finance via `yfinance` | fundamentals, analyst mean target, prices, daily volume | none | Unofficial. `yfinance` handles the cookie/crumb that raw `quoteSummary` requires (it returns 401 without one). Undocumented throttling, so HTTP 429 is possible if you go too fast. This app caps per-ticker calls at **3 per second** with 3 worker threads and retries with exponential backoff. If a fetch fails, it falls back to stale cache. Prices are batched at 100 tickers per request, and tickers that drop out of a batch are retried once. |
+| Yahoo Finance via `yfinance` | fundamentals, analyst median/mean target, prices, daily volume | none | Unofficial. `yfinance` handles the cookie/crumb that raw `quoteSummary` requires (it returns 401 without one). Undocumented throttling, so HTTP 429 is possible if you go too fast. This app caps per-ticker calls at **3 per second** with 3 worker threads and retries with exponential backoff. If a fetch fails, it falls back to stale cache. Prices are batched at 100 tickers per request, and tickers that drop out of a batch are retried once. |
 | Wikipedia S&P 500 list | universe and GICS sector | none | Cached for 24 hours |
 | FINRA Reg SHO daily files | off-exchange daily volume | none | Posted around 6 PM ET; cached on disk |
 | FINRA OTC Transparency API | weekly ATS/non-ATS split | none (public datasets) | 2–3 week lag for Tier 1; cached per week |
@@ -245,6 +274,7 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 ```bash
 python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler
 python tests/test_sector_stats.py                                             # sector average / median unit tests
+python tests/test_target_scoring.py                                           # analyst-target rules: median, 5+ analysts, 50% cap, weights
 python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
 ```
 Screenshots are saved to `output/screenshots/`.

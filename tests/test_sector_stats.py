@@ -83,6 +83,19 @@ def test_negative_fcf_kept_outside_financials():
     assert s["average"]["fcf_yield"] == -2  # mean of -8, -2, 4
 
 
+def test_upside_stats_skip_few_analysts_and_cap_average():
+    rows = [
+        {"upside_pct": 10, "upside_flag": None},
+        {"upside_pct": 30, "upside_flag": None},
+        {"upside_pct": 130, "upside_flag": "extreme"},
+        {"upside_pct": 90, "upside_flag": "few"},   # fewer than 5 analysts: ignored
+    ]
+    s = summarize_sector("Technology", rows)
+    assert s["median"]["upside_pct"] == 30          # 10, 30, 130 (uncapped)
+    assert s["average"]["upside_pct"] == (10 + 30 + 50) / 3   # 130 capped to 50
+    assert s["n_used"]["upside_pct"] == {"median": 3, "average": 3}
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

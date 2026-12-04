@@ -40,16 +40,24 @@ METRICS = {
     "upside_pct": "high",
 }
 
+# Analyst targets are a poor forecast in absolute terms (see README "How targets are used"), so upside is
+# only a tie-breaker (~5% of total weight). Dec 4, 2026: the 1.5 it carried before was redistributed
+# proportionally across the valuation and cash-flow metrics (dividend yield unchanged). Total stays 9.25.
+#   old: trailing_pe 1.0, forward_pe 1.5, price_to_book 1.0, price_to_sales 1.0, peg 1.0, dividend_yield 0.75, fcf_yield 1.5, upside_pct 1.5
 DEFAULT_WEIGHTS = {
-    "trailing_pe": 1.0,
-    "forward_pe": 1.5,
-    "price_to_book": 1.0,
-    "price_to_sales": 1.0,
-    "peg": 1.0,
+    "trailing_pe": 1.15,
+    "forward_pe": 1.725,
+    "price_to_book": 1.15,
+    "price_to_sales": 1.15,
+    "peg": 1.15,
     "dividend_yield": 0.75,
-    "fcf_yield": 1.5,
-    "upside_pct": 1.5,
+    "fcf_yield": 1.725,
+    "upside_pct": 0.45,
 }
+
+# Upside rules: need at least this many analysts to count, and upside is capped when scored.
+MIN_ANALYSTS = 5
+UPSIDE_CAP_PCT = 50.0
 
 # A stock must have metrics covering at least this share of total weight to be ranked
 MIN_WEIGHT_COVERAGE = 0.5

@@ -10,7 +10,7 @@ log = logging.getLogger("screener")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COLS = ["sector", "sector_rank", "ticker", "name", "price", "composite", "coverage", "trailing_pe",
         "forward_pe", "price_to_book", "price_to_sales", "peg", "dividend_yield", "fcf_yield",
-        "analyst_target", "num_analysts", "upside_pct", "recommendation", "market_cap_b",
+        "analyst_target", "target_basis", "num_analysts", "upside_pct", "upside_flag", "recommendation", "market_cap_b",
         "sub_industry", "data_source"]
 ROUND = {"trailing_pe": 2, "forward_pe": 2, "price_to_book": 2, "price_to_sales": 2, "peg": 2,
          "dividend_yield": 2, "fcf_yield": 2, "upside_pct": 1, "analyst_target": 2}

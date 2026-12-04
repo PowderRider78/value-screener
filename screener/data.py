@@ -20,8 +20,10 @@ FUND_DIR = CACHE_DIR / "fundamentals"
 INFO_KEYS = ["shortName", "longName", "currency", "currentPrice", "regularMarketPrice",
              "trailingPE", "forwardPE", "trailingEps", "forwardEps", "priceToBook", "bookValue",
              "priceToSalesTrailing12Months", "trailingPegRatio", "pegRatio", "dividendYield",
-             "freeCashflow", "marketCap", "targetMeanPrice", "targetHighPrice", "targetLowPrice",
+             "freeCashflow", "marketCap", "targetMeanPrice", "targetMedianPrice", "targetHighPrice", "targetLowPrice",
              "numberOfAnalystOpinions", "recommendationKey", "regularMarketTime"]
+# Cache records written before this schema lack targetMedianPrice, so they are refetched once.
+FUND_SCHEMA = 2
 _limiter = RateLimiter(REQUESTS_PER_SECOND)
 
 
@@ -67,7 +69,7 @@ def _finnhub_info(ticker):
         "trailingPegRatio": None, "dividendYield": _num(m.get("currentDividendYieldTTM")),
         "marketCap": mcap * 1e6 if mcap else None,
         "freeCashflow": (mcap * 1e6 / pfcf) if (mcap and pfcf) else None,
-        "trailingEps": _num(m.get("epsTTM")), "targetMeanPrice": None,  # price targets are premium on Finnhub
+        "trailingEps": _num(m.get("epsTTM")), "targetMeanPrice": None, "targetMedianPrice": None,  # price targets are premium on Finnhub
         "_source": "finnhub",
     }
 
@@ -77,7 +79,7 @@ def get_fundamentals(ticker, ttl_hours=FUNDAMENTALS_TTL_HOURS, force=False):
     path = FUND_DIR / f"{ticker}.json"
     if not force and path.exists():
         rec = json.loads(path.read_text())
-        if time.time() - rec.get("_fetched_at", 0) < ttl_hours * 3600:
+        if time.time() - rec.get("_fetched_at", 0) < ttl_hours * 3600 and rec.get("_schema", 0) >= FUND_SCHEMA:
             return rec, True
     try:
         rec = _yahoo_info(ticker)
@@ -94,6 +96,7 @@ def get_fundamentals(ticker, ttl_hours=FUNDAMENTALS_TTL_HOURS, force=False):
                 return rec, True
             raise RuntimeError(f"{ticker}: {e}; fallback: {e2}")
     rec["_fetched_at"] = time.time()
+    rec["_schema"] = FUND_SCHEMA
     rec["_ref_price"] = _num(rec.get("currentPrice")) or _num(rec.get("regularMarketPrice"))
     atomic_write_json(path, rec)
     return rec, False

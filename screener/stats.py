@@ -15,6 +15,7 @@ import statistics
 # and excluded from the *average* only. The median still includes them.
 PE_AVG_MAX = 100.0
 PEG_AVG_MAX = 10.0
+UPSIDE_CAP_PCT = 50.0   # same cap the composite uses
 FCF_BLANK_SECTORS = frozenset({"Financials"})
 # PEG / FCF also need enough of the sector reporting a value to be meaningful.
 MIN_COVERAGE = 0.5
@@ -55,12 +56,12 @@ ROUND = {
 }
 
 STATS_NOTE = (
-    "Average and median are over every S&P 500 stock in the sector, not just the "
-    "rows above. Averages skip blanks and drop trailing/forward P/E at or below 0 "
-    "or above 100, and PEG at or below 0 or above 10. The median uses every "
-    "non-blank value and is the better guide when a few stocks have extreme "
-    "multiples. FCF % is left blank for Financials, where it is not a meaningful "
-    "yardstick. Figures are equal-weighted (each stock counts once)."
+    "Average and median are over every S&P 500 stock in the sector, not just the rows above. "
+    "Averages skip blanks and drop trailing/forward P/E at or below 0 or above 100, and PEG at or "
+    "below 0 or above 10. The median uses every non-blank value and is the better guide when a few "
+    "stocks have extreme multiples. Upside uses only stocks with at least 5 analysts (target = "
+    "median analyst target); its average caps each stock at +50%, its median does not. FCF % is "
+    "left blank for Financials, where it is not a meaningful yardstick. Equal-weighted (each stock counts once)."
 )
 
 
@@ -73,9 +74,12 @@ def _finite(v):
 
 
 def values(rows, key):
-    """Non-blank finite values for a metric, in row order."""
+    """Non-blank finite values for a metric, in row order.
+    Upside only counts stocks with enough analysts (flag != 'few')."""
     out = []
     for r in rows:
+        if key == "upside_pct" and isinstance(r, dict) and r.get("upside_flag") == "few":
+            continue
         v = r.get(key) if isinstance(r, dict) else (r[key] if key in getattr(r, "index", []) else None)
         f = _finite(v)
         if f is not None:
@@ -91,6 +95,8 @@ def for_average(key, vals):
         return [v for v in vals if 0 < v <= PEG_AVG_MAX]
     if key in ("price_to_book", "price_to_sales"):
         return [v for v in vals if v > 0]
+    if key == "upside_pct":
+        return [min(v, UPSIDE_CAP_PCT) for v in vals]
     return list(vals)
 
 

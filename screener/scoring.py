@@ -1,6 +1,6 @@
 """Metric derivation and composite scoring."""
 import pandas as pd
-from .config import METRICS, MIN_WEIGHT_COVERAGE
+from .config import METRICS, MIN_WEIGHT_COVERAGE, MIN_ANALYSTS, UPSIDE_CAP_PCT
 
 
 def _num(v):
@@ -9,6 +9,21 @@ def _num(v):
         return f if f == f and abs(f) != float("inf") else None
     except (TypeError, ValueError):
         return None
+
+
+def upside_flag(upside, n_analysts):
+    """'few' = fewer than MIN_ANALYSTS (or count unknown), 'extreme' = upside over the cap, else None."""
+    if upside is None:
+        return None
+    if n_analysts is None or n_analysts < MIN_ANALYSTS:
+        return "few"
+    return "extreme" if upside > UPSIDE_CAP_PCT else None
+
+
+def scored_upside(upside, n_analysts):
+    if upside is None or n_analysts is None or n_analysts < MIN_ANALYSTS:
+        return None
+    return min(upside, UPSIDE_CAP_PCT)
 
 
 def build_rows(universe, fundamentals, prices):
@@ -35,7 +50,13 @@ def build_rows(universe, fundamentals, prices):
         peg = _num(f.get("trailingPegRatio")) or _num(f.get("pegRatio"))
         dy = _num(f.get("dividendYield"))
         mcap, fcf = _num(f.get("marketCap")), _num(f.get("freeCashflow"))
-        tgt = _num(f.get("targetMeanPrice"))
+        # Median target is less swayed by one outlier analyst; fall back to the mean and say so.
+        tgt_med, tgt_mean = _num(f.get("targetMedianPrice")), _num(f.get("targetMeanPrice"))
+        tgt = tgt_med if tgt_med else tgt_mean
+        basis = "median" if tgt_med else ("mean" if tgt_mean else None)
+        n_an = _num(f.get("numberOfAnalystOpinions"))
+        upside = ((tgt / px - 1) * 100) if tgt else None
+        flag = upside_flag(upside, n_an)
         row = {
             "ticker": t,
             "name": f.get("shortName") or f.get("longName") or u.get("name"),
@@ -52,9 +73,13 @@ def build_rows(universe, fundamentals, prices):
             "dividend_yield": (dy / r) if dy is not None else 0.0,
             "fcf_yield": (fcf / (mcap * r) * 100) if (fcf is not None and mcap) else None,
             "analyst_target": tgt,
+            "target_basis": basis,
             "num_analysts": f.get("numberOfAnalystOpinions"),
             "recommendation": f.get("recommendationKey"),
-            "upside_pct": ((tgt / px - 1) * 100) if tgt else None,
+            "upside_pct": upside,
+            "upside_flag": flag,
+            # what the composite sees: blank when fewer than MIN_ANALYSTS, capped at UPSIDE_CAP_PCT
+            "_score_upside_pct": scored_upside(upside, n_an),
             # penalties: negative earnings -> worst rank on that multiple
             "_pen_trailing_pe": (teps is not None and teps <= 0) or (tpe is not None and tpe <= 0),
             "_pen_forward_pe": (feps is not None and feps <= 0) or (fpe is not None and fpe <= 0),
@@ -69,6 +94,8 @@ def build_rows(universe, fundamentals, prices):
 def score(df, weights):
     """Within-sector percentile ranks (0-100, 100 = best) -> weighted composite.
 
+    * implied upside is scored from a capped value (UPSIDE_CAP_PCT) and only with >= MIN_ANALYSTS analysts;
+      with fewer it is missing, so the other metrics are re-weighted. It is ranked within the sector like the rest.
     * lower-is-better metrics are ranked ascending, higher-is-better descending
     * a metric flagged as a penalty (negative earnings) scores 0 on that metric
     * truly missing metrics are excluded and the remaining weights renormalised
@@ -87,7 +114,8 @@ def score(df, weights):
             w = weights.get(m, 0)
             if w <= 0:
                 continue
-            vals = pd.to_numeric(g[m], errors="coerce")
+            src = "_score_upside_pct" if m == "upside_pct" and "_score_upside_pct" in g else m
+            vals = pd.to_numeric(g[src], errors="coerce")
             pct = vals.rank(pct=True, ascending=(direction == "high")) * 100
             n_valid = vals.notna().sum()
             if n_valid == 1:
