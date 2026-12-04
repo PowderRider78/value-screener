@@ -67,6 +67,15 @@ with sync_playwright() as p:
     allflags = sum((v["tags"] for v in seen.values()), [])
     check("flags (peak?/GAAP gap/neg. book) are shown in the table", any(f in ("peak?", "GAAP gap", "neg. book") for f in allflags), str(sorted(set(allflags))))
     check("Utilities / Real Estate: excluded metrics greyed in rows", seen["Utilities"]["dim"] > 0 and seen["Real Estate"]["dim"] > 0, str({k: v["dim"] for k, v in seen.items()}))
+    meta = pg.evaluate("""() => ({tick: Object.values(DATA.sectors).flat().map(r => r.ticker), ex: DATA.sector_excluded,
+        rb: DATA.rank_buffer, dc: DATA.share_classes_dropped, n: Object.values(DATA.sectors).flat().length,
+        age: Object.values(DATA.sectors).flat().filter(r => r.fund_age_h != null).length})""")
+    check("dual share classes counted once (no GOOG/FOX/NWS rows)", not ({"GOOG", "FOX", "NWS"} & set(meta["tick"])) and "GOOGL" in meta["tick"], str(meta["dc"]))
+    check("data carries sector rules, rank buffer and fundamentals age", meta["ex"].get("Utilities") == ["fcf_yield"] and "Real Estate" in meta["ex"] and meta["rb"] is not None and meta["age"] > 400, f"{meta['rb']} age rows={meta['age']}")
+    pg.click('.tab[data-s="Technology"]'); pg.wait_for_selector("tr.stat")
+    pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(300)
+    pg.screenshot(path=str(Path(__file__).resolve().parent.parent / "output" / "screenshots" / ("flags_mobile_live.png" if LIVE else "flags_mobile.png")))
+    pg.set_viewport_size({"width": 1280, "height": 800})
     pg.click('.tab[data-s="Overview"]')
     # remember me: reload goes straight to the app
     pg.reload(); pg.wait_for_selector(".tab", timeout=20000)
