@@ -10,3 +10,4 @@ __pycache__/
 *.log
 control_token
 .env
+state/dashboard_password

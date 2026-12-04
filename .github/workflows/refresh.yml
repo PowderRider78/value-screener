@@ -84,8 +84,13 @@ jobs:
               sys.exit(f"only {scored}/{n} scored - not deploying, last good site stays live")
           PY
 
-      - name: Build static site
+      # The published site is password-protected: the app and every data file are AES-GCM encrypted with a key
+      # derived from the DASHBOARD_PASSWORD secret (repo Settings -> Secrets). The build fails, and nothing
+      # deploys, if the secret is missing or if any plaintext data would end up in the artifact.
+      - name: Build static site (encrypted)
         if: steps.guard.outputs.go == 'true'
+        env:
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
         run: python -m screener build-site --dest site
 
       - uses: actions/upload-pages-artifact@v3

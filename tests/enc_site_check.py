@@ -1,0 +1,86 @@
+"""Headless Chrome check of the password-protected build (uses a throwaway test password, never the real one).
+Builds the site from output/, serves it, and checks: login page leaks nothing, wrong password rejected, right password
+unlocks and data loads, 'remember me' skips the prompt on reload, offline works, Lock returns to the login page.
+Usage: python tests/enc_site_check.py [--live]   (--live tests the real Pages URL with the real password read from
+state/dashboard_password; nothing secret is printed)"""
+import functools, http.server, sys, tempfile, threading, time, urllib.request
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from playwright.sync_api import sync_playwright
+from screener import vault
+from screener.output import ensure_pwa_assets
+from screener.site import build_site
+
+LIVE = "--live" in sys.argv
+ok = True
+def check(name, cond, detail=""):
+    global ok; ok &= bool(cond); print(f"[{'PASS' if cond else 'FAIL'}] {name} {detail}")
+
+if LIVE:
+    BASE, PW = "https://powderrider78.github.io/value-screener/", vault.PASSWORD_FILE.read_text().rstrip("\r\n")
+else:
+    PW = "throwaway-test-password"
+    ensure_pwa_assets()
+    tmp = tempfile.mkdtemp(); site = build_site(dest=Path(tmp) / "site", password=PW)
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a, **k): pass
+    h = functools.partial(Quiet, directory=str(site))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    BASE = f"http://127.0.0.1:{srv.server_port}/"
+
+# what an anonymous visitor / crawler gets
+for path in ["", "app.enc", "rankings.enc", "volume.enc", "sw.js"]:
+    blob = urllib.request.urlopen(BASE + path + ("?_=%d" % time.time())).read()
+    check(f"anonymous GET /{path}: no plaintext", not any(m in blob for m in [b"SNDK", b"composite", b'"ticker"', b"sector_rank"]), f"{len(blob)} bytes")
+for path in ["rankings.json", "volume.json", "rankings_all.csv", "rankings_top.csv", "dashboard.html", "history.json"]:
+    try:
+        code = urllib.request.urlopen(BASE + path + "?_=%d" % time.time()).status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    check(f"plaintext /{path} is not published", code == 404, str(code))
+
+with sync_playwright() as p:
+    ctx = p.chromium.launch_persistent_context(tempfile.mkdtemp(), channel="chrome", headless=True)
+    pg = ctx.new_page(); logs = []; pg.on("console", lambda m: logs.append(m.text))
+    pg.goto(BASE); pg.wait_for_selector("#pw", timeout=10000)
+    check("login page shown, no app content", pg.locator(".tab").count() == 0 and "SNDK" not in pg.content())
+    pg.fill("#pw", "definitely-wrong"); pg.click("#go"); pg.wait_for_function("document.getElementById('msg').textContent.includes('Wrong')", timeout=15000)
+    check("wrong password rejected", "Wrong password" in pg.inner_text("#msg") and pg.locator(".tab").count() == 0)
+    check("wrong password stored nothing", pg.evaluate("localStorage.getItem('blinkKeyV1') === null && sessionStorage.getItem('blinkKeyV1') === null"))
+    pg.fill("#pw", PW); pg.click("#go"); pg.wait_for_selector(".tab", timeout=20000)
+    pg.wait_for_function("document.getElementById('updated').textContent.includes('ET')", timeout=20000)
+    check("right password unlocks: app + sector tabs", pg.locator(".tab").count() == 12, str(pg.locator(".tab").count()))
+    check("data decrypted and shown", "ET" in pg.inner_text("#updated"), pg.inner_text("#updated"))
+    check("live badge OK", pg.inner_text("#netBadge") == "Live", pg.inner_text("#netBadge"))
+    if pg.is_visible("#intro"):
+        check("volume overlay data decrypted", pg.locator(".vcard").count() == 11, str(pg.locator(".vcard").count()))
+        pg.click("#introGo")
+    pg.click(".tab:nth-child(2)"); pg.wait_for_timeout(300)
+    check("sector table + stat rows render", pg.locator("tr.top").count() >= 1 and pg.locator("tr.stat").count() == 2)
+    check("Lock button visible", pg.is_visible("#btnLock"))
+    # remember me: reload goes straight to the app
+    pg.reload(); pg.wait_for_selector(".tab", timeout=20000)
+    check("remember me: reload skips the prompt", pg.locator(".tab").count() == 12 and pg.locator("#pw:visible").count() == 0)
+    pg.reload(); pg.wait_for_timeout(2500)   # now controlled by the service worker
+    check("service worker controls the page", pg.evaluate("!!navigator.serviceWorker.controller"))
+    pg.wait_for_function("document.getElementById('updated') && document.getElementById('updated').textContent.includes('ET')", timeout=20000)
+    # offline: shell + encrypted data come from the SW cache, badge says Offline
+    ctx.set_offline(True); pg.reload(); pg.wait_for_selector(".tab", timeout=20000); pg.wait_for_timeout(2500)
+    check("offline: app unlocks from cache", pg.locator(".tab").count() == 12, pg.inner_text("#updated"))
+    check("offline: badge says Offline", "Offline" in pg.inner_text("#netBadge"), pg.inner_text("#netBadge"))
+    ctx.set_offline(False); pg.evaluate("loadData()"); pg.wait_for_timeout(3000)
+    check("back online: Live again", pg.inner_text("#netBadge") == "Live", pg.inner_text("#netBadge"))
+    # lock
+    pg.click("#btnLock"); pg.wait_for_selector("#pw", timeout=10000)
+    check("Lock returns to the login page and forgets the key", pg.evaluate("localStorage.getItem('blinkKeyV1') === null") and pg.locator(".tab").count() == 0)
+    # session-only (remember unchecked)
+    pg.fill("#pw", PW); pg.uncheck("#remember"); pg.click("#go"); pg.wait_for_selector(".tab", timeout=20000)
+    check("remember unchecked: key only in sessionStorage", pg.evaluate("localStorage.getItem('blinkKeyV1') === null && sessionStorage.getItem('blinkKeyV1') !== null"))
+    ctx.close()
+    # iPhone viewport: login page fits
+    b = p.chromium.launch(channel="chrome", headless=True)
+    m = b.new_context(**p.devices["iPhone 13"]); mp = m.new_page(); mp.goto(BASE); mp.wait_for_selector("#pw")
+    check("iPhone: login fits the screen", mp.evaluate("document.documentElement.scrollWidth") <= 391)
+    mp.screenshot(path=str(Path(__file__).resolve().parent.parent / "output" / "screenshots" / ("login_mobile_live.png" if LIVE else "login_mobile.png")))
+    m.close(); b.close()
+print("ALL PASS" if ok else "SOME CHECKS FAILED"); sys.exit(0 if ok else 1)

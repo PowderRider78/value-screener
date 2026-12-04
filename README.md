@@ -116,7 +116,14 @@ The first line runs every 15 minutes from 8:00 to 17:45 ET; to match the 8:30–
   - Pages caches files for up to ~10 minutes at its CDN; the app's service worker adds a cache-buster so open apps pick up new data within about a minute of it going live.
 - **Manual refresh:** GitHub repo → **Actions** → “Refresh screener and deploy to GitHub Pages” → **Run workflow**. Or `gh workflow run refresh.yml -R PowderRider78/value-screener`.
 - **Hidden in the static version:** the Pause/Resume, interval picker and Refresh-now controls, because Pages has no backend to receive them. Everything else is the same: sector tabs, composite ranks, analyst targets and upside, the volume intro overlay, offline mode, and the install banners.
-- **Build locally:** `python -m screener run --no-volume && python -m screener build-site --dest site` produces the same static folder.
+- **Build locally:** `python -m screener run --no-volume && python -m screener build-site --dest site` produces the same static folder (it needs the dashboard password, see below).
+- **Password protection (Dec 4, 2026).** The Pages site is public on the internet, so everything on it is encrypted:
+  - **What is published:** a small login page (`index.html`, no data), then `app.enc` (the dashboard), `rankings.enc` and `volume.enc`, plus the generic service worker, manifest and icons. The plaintext JSON, the CSVs and the inline-data `dashboard.html` are **not** published (they stay in `output/` on the box).
+  - **How:** AES-256-GCM, with the key derived from the password by PBKDF2-HMAC-SHA256 (600,000 iterations, fixed public salt). The browser derives the key and decrypts with WebCrypto after you type the password; the password never leaves the device. Code: `screener/vault.py` (build side), `screener/web/login.html` (unlock page), `decryptJson()` in `screener/web/index.html`.
+  - **Remember me:** ticking it (the default) keeps the derived key, not the password, in the browser's localStorage, so the iPhone app doesn't ask again. Unticked, it lasts for the tab. The **Lock** button forgets the key. If the password changes, the stored key stops working and the login page comes back by itself.
+  - **Where the password lives:** the GitHub Actions secret `DASHBOARD_PASSWORD` (used by the workflow's build step) and `state/dashboard_password` on the box (mode 600, gitignored; used by a local `build-site`). It is never committed or logged. To change it: update both, then run the workflow.
+  - **Safety nets:** `build-site` refuses to run without a password, and `verify_protected()` fails the build (so nothing deploys) if any non-whitelisted file or any plaintext marker such as a ticker or `composite` is in the output. `tests/test_site_encrypt.py` and `tests/enc_site_check.py` cover this.
+  - **Limits:** it is client-side encryption on a public host. Strength depends on the password (anyone can download the ciphertext and guess offline), the code in the repo is still visible while the repo is public, and the page title and icons are visible. Making the repo private needs a paid GitHub plan for Pages.
 
 ## Branding ("blink")
 
@@ -274,6 +281,8 @@ iOS installs PWAs and runs service workers **only over HTTPS**, with `localhost`
 ```bash
 python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler
 python tests/test_sector_stats.py                                             # sector average / median unit tests
+python tests/test_site_encrypt.py                                            # published site is ciphertext only
+python tests/enc_site_check.py                                                # headless Chrome: unlock, remember me, offline, lock
 python tests/test_target_scoring.py                                           # analyst-target rules: median, 5+ analysts, 50% cap, weights
 python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
 ```
@@ -286,6 +295,7 @@ screener/
   config.py     sectors, metrics, default weights, TTLs, rate limits
   universe.py   S&P 500 / CSV / ticker-list universe
   data.py       yfinance fetch, cache, rate limit, retries, Finnhub fallback
+  vault.py      password encryption of the published site (AES-GCM / PBKDF2)
   scoring.py    metric derivation + within-sector percentile composite
   stats.py      sector average and median over the full sector universe
   volume.py     sector volume + FINRA-based institutional/retail estimate

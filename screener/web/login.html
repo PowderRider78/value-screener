@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>blink</title>
+<meta name="theme-color" content="#0f172a">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="blink">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+.box{width:min(380px,100%);background:#111c33;border:1px solid #24324f;border-radius:16px;padding:26px 22px;text-align:center}
+img{width:64px;height:64px;border-radius:14px}
+h1{margin:10px 0 2px;font-size:22px;font-weight:650}
+p{margin:0 0 16px;color:#94a3b8;font-size:13px}
+input[type=password]{width:100%;font:inherit;color:#e2e8f0;background:#16233f;border:1px solid #24324f;border-radius:10px;padding:11px 12px}
+input[type=password]:focus{outline:2px solid #60a5fa;border-color:#60a5fa}
+label{display:flex;gap:8px;align-items:center;justify-content:center;margin:12px 0;color:#94a3b8;font-size:13px}
+button{width:100%;font:inherit;font-weight:650;color:#052e16;background:#22c55e;border:0;border-radius:10px;padding:11px;cursor:pointer}
+button:disabled{opacity:.6}
+#msg{min-height:20px;margin-top:12px;font-size:13px;color:#f87171}
+#msg.ok{color:#94a3b8}
+</style>
+</head>
+<body>
+<div class="box" id="box" hidden>
+  <img src="icons/icon-192.png" alt="blink" width="64" height="64">
+  <h1>blink</h1>
+  <p>Private dashboard. Enter the password to unlock.</p>
+  <form id="f" autocomplete="on">
+    <input type="text" name="username" value="blink" autocomplete="username" hidden>
+    <input type="password" id="pw" name="password" placeholder="Password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+    <label><input type="checkbox" id="remember" checked> Remember me on this device</label>
+    <button id="go" type="submit">Unlock</button>
+  </form>
+  <div id="msg" role="status"></div>
+</div>
+<script>
+(() => {
+  const SALT_HEX = '/*__SALT__*/', ITER = /*__ITER__*/0, KEY = 'blinkKeyV1';
+  const $ = (id) => document.getElementById(id);
+  const hex = (h) => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
+  const b64 = (u8) => btoa(String.fromCharCode(...u8));
+  const unb64 = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const say = (t, ok) => { $('msg').textContent = t; $('msg').className = ok ? 'ok' : ''; };
+  const stored = () => localStorage.getItem(KEY) || sessionStorage.getItem(KEY);
+  const forget = () => { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); };
+
+  async function deriveRaw(pw) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', salt: hex(SALT_HEX), iterations: ITER, hash: 'SHA-256'}, base, 256));
+  }
+  const toKey = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+
+  async function openApp(raw) {
+    const key = await toKey(raw);
+    let r;
+    try { r = await fetch('app.enc?_=' + Date.now(), {cache: 'no-store'}); } catch (e) { const err = new Error('network'); err.net = true; throw err; }
+    if (!r.ok) { const err = new Error('fetch ' + r.status); err.net = true; throw err; }
+    const u = new Uint8Array(await r.arrayBuffer());
+    const html = new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: u.slice(0, 12)}, key, u.slice(12)));
+    document.open(); document.write(html); document.close();
+  }
+
+  function showForm() { $('box').hidden = false; $('pw').focus(); }
+
+  async function start() {
+    if (!window.isSecureContext || !crypto.subtle) { $('box').hidden = false; say('This page needs a secure (https) connection.'); return; }
+    const s = stored();
+    if (s) {
+      try { await openApp(unb64(s)); return; }
+      catch (e) {
+        if (e.net) { $('box').hidden = false; say('Cannot reach blink right now. Check your connection and reload.'); return; }
+        forget();   // wrong/old key (password changed): ask again
+      }
+    }
+    showForm();
+  }
+
+  $('f').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const pw = $('pw').value; if (!pw) return;
+    $('go').disabled = true; say('Unlocking…', true);
+    try {
+      const raw = await deriveRaw(pw);
+      // the app reads the key from storage as soon as it starts, so store it first and undo on failure
+      forget();
+      (($('remember') && $('remember').checked) ? localStorage : sessionStorage).setItem(KEY, b64(raw));
+      await openApp(raw);   // throws on a wrong password (GCM tag check) before anything is rendered
+    } catch (e) {
+      forget();
+      $('go').disabled = false;
+      if (document.getElementById('msg')) say(e.net ? 'Cannot reach blink right now. Check your connection.' : 'Wrong password.');
+    }
+  });
+  start();
+})();
+</script>
+</body>
+</html>

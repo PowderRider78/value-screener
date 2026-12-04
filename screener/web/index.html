@@ -152,6 +152,7 @@ svg text{fill:var(--muted);font-size:9px}
       </div>
       <button id="btnIntro" title="Sector volume overview">Market volume</button>
       <button id="btnInstall" class="primary" style="display:none">Install app</button>
+      <button id="btnLock" title="Forget the password on this device" style="display:none">Lock</button>
     </div>
   </div>
 </header>
@@ -185,6 +186,7 @@ svg text{fill:var(--muted);font-size:9px}
 </div>
 
 <script>
+const ENCRYPTED = /*__ENCRYPTED__*/false;       // true in the password-protected Pages build: data files are .enc (AES-GCM)
 const STATIC_SITE = /*__STATIC_SITE__*/false;   // true in the GitHub Pages build: no control API
 const INLINE = /*__INLINE_DATA__*/null;
 const INLINE_VOLUME = /*__INLINE_VOLUME__*/null;
@@ -381,13 +383,27 @@ function updateNetBadge() {
 
 function probe() { updateNetBadge(); }   // connectivity is judged from the data fetches themselves (see loadData)
 
+/* ---------- password-protected build: key comes from the login page (localStorage if "remember me", else sessionStorage) ---------- */
+const KEY_NAME = 'blinkKeyV1';
+function lock() { localStorage.removeItem(KEY_NAME); sessionStorage.removeItem(KEY_NAME); location.reload(); }
+async function decryptJson(buf) {
+  const s = localStorage.getItem(KEY_NAME) || sessionStorage.getItem(KEY_NAME);
+  if (!s) { location.reload(); throw new Error('locked'); }
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(s), c => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
+  const u = new Uint8Array(buf);
+  try {
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: u.slice(0, 12)}, key, u.slice(12))));
+  } catch (e) { lock(); throw e; }   // password changed: back to the login page
+}
+
 async function loadData() {
   if (location.protocol === 'file:') { DATA = INLINE; VOL = INLINE_VOLUME; renderMeta(); render(); renderIntro(); return; }
   // 'Offline' only when the network fetch truly failed and the service worker had to serve its saved copy.
   const get = async (name) => {
-    const r = await fetch(name + '?_=' + Date.now(), {cache: 'no-store'});
+    const r = await fetch((ENCRYPTED ? name.replace(/\.json$/, '.enc') : name) + '?_=' + Date.now(), {cache: 'no-store'});
     if (!r.ok) throw new Error(r.status);
-    return {fromCache: r.headers.get('X-SW-Cache') === '1', json: await r.json()};
+    const fromCache = r.headers.get('X-SW-Cache') === '1';
+    return {fromCache, json: ENCRYPTED ? await decryptJson(await r.arrayBuffer()) : await r.json()};
   };
   try { const r = await get('rankings.json'); DATA = r.json; netOk = !r.fromCache; }
   catch (e) { netOk = false; if (!DATA) DATA = INLINE; }
@@ -625,6 +641,7 @@ $('vSeg').addEventListener('click', (e) => { const b = e.target.closest('button'
 function openIntro() { $('intro').classList.add('show'); document.body.style.overflow = 'hidden'; }
 function closeIntro() { $('intro').classList.remove('show'); document.body.style.overflow = ''; sessionStorage.setItem('introSeen', '1'); }
 $('introSkip').onclick = closeIntro; $('introGo').onclick = closeIntro; $('btnIntro').onclick = openIntro;
+if (ENCRYPTED) { $('btnLock').style.display = 'inline-block'; $('btnLock').onclick = lock; }
 $('vInfo').querySelector('button').onclick = (e) => { e.stopPropagation(); $('vInfo').classList.toggle('open'); };
 document.addEventListener('click', (e) => { if (!$('vInfo').contains(e.target)) $('vInfo').classList.remove('open'); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeIntro(); });
