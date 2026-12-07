@@ -90,3 +90,17 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             v(); print("ok", k)
     print("ALL PASS")
+
+
+def test_sim_published_only_encrypted():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = fake_output(tmp)
+        (out / "sim.json").write_text(json.dumps({"start": "2026-12-07T09:30:00-05:00", "holdings": [{"ticker": "SNDK"}],
+                                                  "tax": {"open_lots": []}, "rules_text": ["x"]}))
+        dest = build_site(out, Path(tmp) / "site", password=PW)
+        assert (dest / "sim.enc").exists() and not (dest / "sim.json").exists()
+        b = (dest / "sim.enc").read_bytes()
+        assert b"holdings" not in b and b"SNDK" not in b and b"open_lots" not in b
+        assert json.loads(vault.decrypt(vault.derive_key(PW), b))["holdings"][0]["ticker"] == "SNDK"
+        sw = (dest / "sw.js").read_text()
+        assert "vs-shell-v15" in sw and "./sim.enc" in sw

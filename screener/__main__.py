@@ -54,6 +54,12 @@ def main(argv=None):
     b = sub.add_parser("build-site", help="build the static GitHub Pages site from output/")
     b.add_argument("--dest", default="site")
 
+    sm = sub.add_parser("sim", help="paper-trading simulation ($1,000, Dec 7 2026 open -> Mar 31 2027 close)")
+    sm.add_argument("action", choices=["freeze", "step", "show"])
+    sm.add_argument("--role", default="box", help="who is writing (actions|box), recorded with each decision")
+    sm.add_argument("--no-push", action="store_true", help="step: do not commit/push sim/state.enc")
+    sm.add_argument("--force", action="store_true", help="freeze: overwrite (refused after the Monday open anyway)")
+
     c = sub.add_parser("control", help="control a running scheduler (via state/control.json)")
     c.add_argument("action", choices=["status", "pause", "resume", "interval", "start", "end", "market-hours", "any-hours", "run-now"])
     c.add_argument("value", nargs="?", help="minutes for 'interval', or HH:MM for start/end")
@@ -101,6 +107,17 @@ def main(argv=None):
     elif a.cmd == "build-site":
         from .site import build_site
         print("site built:", build_site(dest=a.dest))
+    elif a.cmd == "sim":
+        from . import sim
+        if a.action == "freeze":
+            st = sim.freeze(force=a.force)
+            print(json.dumps({"created_at": st["created_at"], "picks": [p["ticker"] for p in st["initial_picks"]],
+                              "sha256": sim.sha256_obj(st)}, indent=1))
+        elif a.action == "step":
+            out, changes = sim.step(role=a.role, push=not a.no_push)
+            print(json.dumps({"status": out and out.get("status"), "value": out and out.get("value"), "changes": changes}))
+        else:
+            print(sim.SIM_OUT.read_text() if sim.SIM_OUT.exists() else "no sim.json yet")
     elif a.cmd == "serve":
         from .server import serve
         serve(a.host, a.port)

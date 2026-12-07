@@ -13,6 +13,8 @@ from screener.site import build_site
 
 LIVE = "--live" in sys.argv
 ok = True
+NTABS = 13   # Overview + Sim + 11 sectors
+SHOTS = Path("/workspace/blink-notes/sim"); SHOTS.mkdir(parents=True, exist_ok=True)
 def check(name, cond, detail=""):
     global ok; ok &= bool(cond); print(f"[{'PASS' if cond else 'FAIL'}] {name} {detail}")
 
@@ -29,10 +31,10 @@ else:
     BASE = f"http://127.0.0.1:{srv.server_port}/"
 
 # what an anonymous visitor / crawler gets
-for path in ["", "app.enc", "rankings.enc", "volume.enc", "sw.js"]:
+for path in ["", "app.enc", "rankings.enc", "volume.enc", "sim.enc", "sw.js"]:
     blob = urllib.request.urlopen(BASE + path + ("?_=%d" % time.time())).read()
-    check(f"anonymous GET /{path}: no plaintext", not any(m in blob for m in [b"SNDK", b"composite", b'"ticker"', b"sector_rank"]), f"{len(blob)} bytes")
-for path in ["rankings.json", "volume.json", "rankings_all.csv", "rankings_top.csv", "dashboard.html", "history.json"]:
+    check(f"anonymous GET /{path}: no plaintext", not any(m in blob for m in [b"SNDK", b"composite", b'"ticker"', b"sector_rank", b"holdings", b"open_lots", b"initial_picks"]), f"{len(blob)} bytes")
+for path in ["rankings.json", "volume.json", "sim.json", "rankings_all.csv", "rankings_top.csv", "dashboard.html", "history.json", "sim/strategy.enc", "sim/state.enc"]:
     try:
         code = urllib.request.urlopen(BASE + path + "?_=%d" % time.time()).status
     except urllib.error.HTTPError as e:
@@ -49,13 +51,13 @@ with sync_playwright() as p:
     check("wrong password stored nothing", pg.evaluate("localStorage.getItem('blinkKeyV1') === null && sessionStorage.getItem('blinkKeyV1') === null"))
     pg.fill("#pw", PW); pg.click("#go"); pg.wait_for_selector(".tab", timeout=20000)
     pg.wait_for_function("document.getElementById('updated').textContent.includes('ET')", timeout=20000)
-    check("right password unlocks: app + sector tabs", pg.locator(".tab").count() == 12, str(pg.locator(".tab").count()))
+    check("right password unlocks: app + sector tabs", pg.locator(".tab").count() == NTABS, str(pg.locator(".tab").count()))
     check("data decrypted and shown", "ET" in pg.inner_text("#updated"), pg.inner_text("#updated"))
     check("live badge OK", pg.inner_text("#netBadge") == "Live", pg.inner_text("#netBadge"))
     if pg.is_visible("#intro"):
         check("volume overlay data decrypted", pg.locator(".vcard").count() == 11, str(pg.locator(".vcard").count()))
         pg.click("#introGo")
-    pg.click(".tab:nth-child(2)"); pg.wait_for_timeout(300)
+    pg.click('.tab[data-s="Technology"]'); pg.wait_for_timeout(300)
     check("sector table + stat rows render", pg.locator("tr.top").count() >= 1 and pg.locator("tr.stat").count() == 2)
     check("Lock button visible", pg.is_visible("#btnLock"))
     # round-1 flags: some pick/row carries a peak?/GAAP gap/neg. book tag; excluded metrics are greyed (Utilities FCF)
@@ -85,20 +87,38 @@ with sync_playwright() as p:
         const u = regs[0] && (regs[0].active || regs[0].installing || regs[0].waiting) && (regs[0].active||regs[0].installing||regs[0].waiting).scriptURL;
         if (!u) return null; const t = await (await fetch(u)).text(); const m = t.match(/vs-shell-v\d+/); return m && m[0]; }""")
     if LIVE or ver == "v2":
-        check("sw is vs-shell-v14", swv == "vs-shell-v14", str(swv))
+        check("sw is vs-shell-v15", swv == "vs-shell-v15", str(swv))
+    # Sim tab: decrypted sim.enc, tax panel, frozen rules, countdown, checkpoints
+    pg.click('.tab[data-s="Sim"]'); pg.wait_for_selector("#simCountdown", timeout=10000)
+    txt = pg.inner_text("#panel")
+    sim = pg.evaluate("SIM && {status: SIM.status, n: (SIM.holdings||[]).length + (SIM.planned||[]).length, tax: !!SIM.tax, sha: SIM.strategy_sha256}")
+    check("Sim tab: sim.enc decrypted", bool(sim) and sim["n"] >= 1 and sim["tax"], str(sim and {k: sim[k] for k in ("status", "n")}))
+    check("Sim tab: countdown to Mar 31 + next checkpoint", "to Mar 31, 4:00 PM ET close" in txt or "Ended Mar 31" in txt, pg.inner_text("#simCountdown"))
+    check("Sim tab: tax panel (2026/2027 split, CPA label)", all(k in txt for k in ("Tax: short-term gains exposure", "Realized ST, 2026", "Realized ST, 2027", "Unrealized ST", "estimate, confirm with CPA")))
+    check("Sim tab: frozen rules + caveats", "Frozen rules" in txt and "Caveats" in txt and len(pg.locator(".simrules li").all()) >= 10)
+    pg.fill("#taxRateIn", "24"); pg.dispatch_event("#taxRateIn", "change"); pg.wait_for_timeout(200)
+    check("Sim tab: tax rate kept client-side", pg.evaluate("localStorage.getItem('blinkTaxRate')") == "24")
+    pg.evaluate("localStorage.removeItem('blinkTaxRate')"); pg.evaluate("renderSim()")
+    tag = "live" if LIVE else "local"
+    pg.screenshot(path=str(SHOTS / f"sim_desktop_{tag}.png"), full_page=True)
+    pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(300); pg.evaluate("renderSim()")
+    check("Sim tab: mobile has no page-level horizontal scroll", pg.evaluate("document.documentElement.scrollWidth") <= 391, str(pg.evaluate("document.documentElement.scrollWidth")))
+    pg.screenshot(path=str(SHOTS / f"sim_mobile_{tag}.png"), full_page=True)
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    pg.click('.tab[data-s="Technology"]'); pg.wait_for_selector("tr.stat")
     pg.set_viewport_size({"width": 390, "height": 844}); pg.wait_for_timeout(300)
     pg.screenshot(path=str(Path(__file__).resolve().parent.parent / "output" / "screenshots" / ("flags_mobile_live.png" if LIVE else "flags_mobile.png")))
     pg.set_viewport_size({"width": 1280, "height": 800})
     pg.click('.tab[data-s="Overview"]')
     # remember me: reload goes straight to the app
     pg.reload(); pg.wait_for_selector(".tab", timeout=20000)
-    check("remember me: reload skips the prompt", pg.locator(".tab").count() == 12 and pg.locator("#pw:visible").count() == 0)
+    check("remember me: reload skips the prompt", pg.locator(".tab").count() == NTABS and pg.locator("#pw:visible").count() == 0)
     pg.reload(); pg.wait_for_timeout(2500)   # now controlled by the service worker
     check("service worker controls the page", pg.evaluate("!!navigator.serviceWorker.controller"))
     pg.wait_for_function("document.getElementById('updated') && document.getElementById('updated').textContent.includes('ET')", timeout=20000)
     # offline: shell + encrypted data come from the SW cache, badge says Offline
     ctx.set_offline(True); pg.reload(); pg.wait_for_selector(".tab", timeout=20000); pg.wait_for_timeout(2500)
-    check("offline: app unlocks from cache", pg.locator(".tab").count() == 12, pg.inner_text("#updated"))
+    check("offline: app unlocks from cache", pg.locator(".tab").count() == NTABS, pg.inner_text("#updated"))
     check("offline: badge says Offline", "Offline" in pg.inner_text("#netBadge"), pg.inner_text("#netBadge"))
     ctx.set_offline(False); pg.evaluate("loadData()"); pg.wait_for_timeout(3000)
     check("back online: Live again", pg.inner_text("#netBadge") == "Live", pg.inner_text("#netBadge"))

@@ -333,13 +333,34 @@ Finance 18(3); Jegadeesh & Titman (1993) J. Finance 48(1); Gleason & Lee (2003) 
 Boudoukh, Michaely, Richardson & Roberts (2007) shareholder yield, J. Finance 62(2); Asness, Moskowitz & Pedersen (2013)
 "Value and momentum everywhere", J. Finance 68(3); Damodaran (2009) valuing financial firms; Nareit on FFO.
 
+## Paper-trading sim (Sim tab, Dec 7 2026 open to Mar 31 2027 close)
+A hypothetical $1,000 portfolio run on blink's v2 rankings. No orders are ever placed. The frozen rules are listed on the
+Sim tab and in `screener/sim.py` (`RULES`, `RULES_TEXT`). In short: 10 names, equal dollars, max 2 per sector; weekly
+rebalance at the last close of each week; buys need rank #1-#20 and no distress/knife/stale/held/gap flags, no SO, and
+no earnings in the buy week; sells on distress, rank below #30 (hysteresis) or a 5-point better challenger, at most 2
+discretionary sales a week; no repurchase within 31 days of a loss sale; 5 bps slippage per side.
+
+- `python -m screener sim freeze` writes `sim/strategy.enc` (rules + Monday picks, AES-GCM with the dashboard key) and a
+  plaintext copy in `state/sim/strategy.json`. It refuses after Monday's open. Its sha256 is stamped into the state and
+  shown on the page; a changed strategy makes the sim refuse to run.
+- `python -m screener sim step` runs after every refresh (Actions step "Paper-trading sim", and the box scheduler as the
+  fallback). It records what has become due (Monday opening prints, the weekly decision from rankings that started in the
+  30 minutes before the close, close fills 20 minutes after the close) into `sim/state.enc` with a fast-forward push to
+  main (a second writer is rejected, re-reads and finds nothing to do), then writes `output/sim.json`, published only as
+  `sim.enc`. Ledger, FIFO tax lots, wash sales, checkpoints, benchmarks and the equity curve are replayed from those two
+  files plus Yahoo bars every time, so a missed refresh is backfilled automatically.
+- After the Mar 31 close is recorded the finished page is saved as `sim/final.enc` and served unchanged.
+- Tax panel: lot-level FIFO, realized short-term gains/losses split into tax years 2026 and 2027 at Dec 31, unrealized
+  short-term, wash-sale detection (loss disallowed and added to the replacement lot), and an estimate at a rate you type
+  (kept in your browser only). Estimates only: confirm with a CPA.
+
 ## Tests
 ```bash
 python -m screener schedule --interval 1 --any-hours --limit-per-sector 3 &   # short-interval scheduler
 python tests/test_sector_stats.py                                             # sector average / median unit tests
 python tests/test_site_encrypt.py                                            # published site is ciphertext only
 python tests/enc_site_check.py                                                # headless Chrome: unlock, remember me, offline, lock
-python -m pytest tests                                                     # unit tests incl. tests/test_round1_fixes.py (dev: pip install pytest)
+python -m pytest tests                                                     # unit tests incl. tests/test_round1_fixes.py and tests/test_sim.py (dev: pip install pytest)
 python tests/test_target_scoring.py                                           # analyst-target rules: median, 5+ analysts, 50% cap, weights
 python tests/pwa_check.py http://127.0.0.1:8765/                               # headless Chrome PWA/offline/mobile checks
 ```
@@ -348,7 +369,7 @@ Screenshots are saved to `output/screenshots/`.
 ## Layout
 ```
 screener/
-  __main__.py   CLI (run | schedule | serve | volume | control)
+  __main__.py   CLI (run | schedule | serve | volume | control | build-site | sim)
   config.py     sectors, metrics, default weights, TTLs, rate limits
   universe.py   S&P 500 / CSV / ticker-list universe
   data.py       yfinance fetch, cache, rate limit, retries, Finnhub fallback
@@ -358,6 +379,7 @@ screener/
   volume.py     sector volume + FINRA-based institutional/retail estimate
   output.py     CSV / JSON / console / HTML snapshot / PWA assets
   scheduler.py  APScheduler loop, control file, refresh log + history
+  sim.py        paper-trading sim: frozen rules, weekly decisions, replay, FIFO tax lots, wash sales
   server.py     static server + control API
   icons.py      PNG icon generation
   web/          index.html (shell + overlay), sw.js, manifest.webmanifest

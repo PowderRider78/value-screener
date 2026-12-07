@@ -135,6 +135,21 @@ svg text{fill:var(--muted);font-size:9px}
 
 .brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0}.wm{display:block;height:34px;width:auto;aspect-ratio:3.2186;color:var(--brand,#fff);flex:none}.brand .tag{font-size:12px;font-weight:400;color:var(--muted);letter-spacing:.02em}.intro-brand{display:block;margin-bottom:10px}.intro-brand .wm{height:40px}
 @media (max-width:600px){.wm{height:28px}.intro-brand .wm{height:32px}.brand{gap:8px}.brand .tag{font-size:11px}}
+/* ---- Sim (paper trading) ---- */
+.simgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.simgrid .card{cursor:default}
+.simgrid .big{font-size:22px}
+.simsec{margin:16px 0 6px;font-size:14px;font-weight:650}
+table.simt{min-width:0}
+table.simt.wide{min-width:720px}
+.simcurve{width:100%;height:240px;display:block;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
+.simcurve text{fill:var(--muted);font-size:11px}
+.simleg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.simleg i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:3px;margin-right:5px}
+.simrules{margin:4px 0 0 18px;padding:0}.simrules li{margin:3px 0}
+.taxrate{width:5.5em;font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.est{color:var(--amber);font-weight:600}
+@media (max-width:600px){.simgrid{grid-template-columns:1fr 1fr}.simgrid .big{font-size:18px}.simcurve{height:200px}.simt .hm{display:none}table.simt.fit{min-width:0}table.simt td,table.simt th{padding:6px 4px}}
 </style>
 </head>
 <body>
@@ -229,7 +244,7 @@ const V2_COLS = [
   ['dividend_yield','Div %','Dividend yield (display; part of shareholder yield)'],
   ['upside_pct','Upside','Implied upside to the median target. Display only in v2 (0 weight)']];
 let COLS = V1_COLS;
-let DATA = null, VOL = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, netOk = true;
+let DATA = null, VOL = null, SIM = null, current = 'Overview', showAll = {}, deferredPrompt = null, hasApi = false, netOk = true;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -380,7 +395,7 @@ function medianLine(st) {
 }
 
 function renderTabs() {
-  const names = ['Overview', ...Object.keys(DATA.sectors)];
+  const names = ['Overview', ...(SIM ? ['Sim'] : []), ...Object.keys(DATA.sectors)];
   $('tabs').innerHTML = names.map(n => `<button class="tab ${n === current ? 'active' : ''}" data-s="${esc(n)}">${esc(n)}</button>`).join('');
   $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { current = b.dataset.s; render(); });
 }
@@ -389,6 +404,7 @@ function render() {
   if (!DATA) return;
   COLS = DATA.scoring_version === 'v2' ? V2_COLS : V1_COLS;
   renderTabs();
+  if (current === 'Sim' && SIM) { renderSim(); return; }
   const top = DATA.top || 5;
   if (current === 'Overview' || !DATA.sectors[current]) {
     current = 'Overview';
@@ -455,6 +471,116 @@ function updateNetBadge() {
 
 function probe() { updateNetBadge(); }   // connectivity is judged from the data fetches themselves (see loadData)
 
+/* ---------- Sim: $1,000 paper-trading run (Dec 7 2026 open -> Mar 31 2027 close) ---------- */
+const usd = (v, d=2) => v == null || Number.isNaN(v) ? na : Math.abs(v) < 0.005 ? '$0.00' : (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const sgnUsd = (v) => v == null ? na : Math.abs(v) < 0.005 ? '$0.00' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : '−'}${usd(Math.abs(v))}</span>`;
+const pct2 = (v) => v == null ? na : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%</span>`;
+const dShort = (iso) => new Intl.DateTimeFormat('en-US', {timeZone: ET, month: 'short', day: 'numeric'}).format(new Date(iso.length === 10 ? iso + 'T12:00:00-05:00' : iso));
+function countdownText() {
+  if (!SIM) return '';
+  const ms = new Date(SIM.end).getTime() - Date.now();
+  if (ms <= 0) return 'Ended Mar 31, 4:00 PM ET';
+  const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+  return `${d}d ${h}h ${m}m to Mar 31, 4:00 PM ET close`;
+}
+function simCurve(c) {
+  if (!c || c.length < 2) return '<p class="meta">The equity curve starts after Monday Dec 7 opening fills.</p>';
+  const W = Math.max(340, Math.min(900, (window.innerWidth || 900) - 40)), H = W < 600 ? 200 : 240, L = 46, R = 10, T = 12, B = 24;
+  const ts = c.map(p => new Date(p[0]).getTime());
+  // x axis by point index (sessions are evenly spaced; nights/weekends do not stretch the chart)
+  const vals = c.flatMap(p => [p[1], p[2], p[3]]).filter(v => v != null);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max((hi - lo) * .1, 5); lo -= pad; hi += pad;
+  const x = (i) => L + (W - L - R) * i / (c.length - 1), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const line = (k, col, w) => { let d = '', pen = false; c.forEach((p, i) => { if (p[k] == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[k]).toFixed(1); pen = true; });
+    return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round"/>`; };
+  const grid = [lo + pad, (lo + hi) / 2, hi - pad].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#24324f"/><text x="4" y="${y(v) + 4}">$${v.toFixed(0)}</text>`).join('');
+  const base = `<line x1="${L}" x2="${W - R}" y1="${y(SIM.initial_cash)}" y2="${y(SIM.initial_cash)}" stroke="#475569" stroke-dasharray="4 4"/>`;
+  const ticks = []; let lastDay = '';
+  c.forEach((p, i) => { const dd = dShort(p[0]); if (dd !== lastDay && (ticks.length === 0 || i - ticks[ticks.length - 1][0] > c.length / (W < 600 ? 4 : 7))) { ticks.push([i, dd]); } lastDay = dd; });
+  const xt = ticks.map(([i, dd]) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${dd}</text>`).join('');
+  return `<svg class="simcurve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Equity curve: portfolio vs SPY vs sector #1s">${grid}${base}${line(3, '#c084fc', 1.4)}${line(2, '#60a5fa', 1.6)}${line(1, '#22c55e', 2.4)}${xt}</svg>
+    <div class="simleg"><span><i style="background:#22c55e"></i>Portfolio</span><span><i style="background:#60a5fa"></i>SPY buy-and-hold</span><span><i style="background:#c084fc"></i>Sector #1s, equal weight</span><span><i style="background:#475569"></i>$1,000 start</span></div>
+    <p class="small">Older sessions are shown at their daily close; the last 5 sessions at 15-minute marks. Hypothetical.</p>`;
+}
+function taxRate() { const v = parseFloat(localStorage.getItem('blinkTaxRate')); return Number.isFinite(v) && v >= 0 && v <= 60 ? v : null; }
+function taxEst(net, rate) { if (net == null) return na; if (net < 0.005) return `<span class="small">${net < -0.005 ? 'no tax (net loss)' : '$0'}</span>`; return rate == null ? '<span class="small">enter a rate</span>' : `<span class="est">${usd(net * rate / 100)}</span>`; }
+function simTax(t) {
+  if (!t) return '';
+  const y = t.years || {}, a = y['2026'] || {}, b = y['2027'] || {}, rate = taxRate();
+  const yrRow = (lbl, o) => `<tr><td class="l">${lbl}</td><td>${usd(o.st_gains)}</td><td>${usd(o.st_losses)}</td><td>${usd(o.disallowed)}</td><td><b>${sgnUsd(o.net_st)}</b></td><td>${taxEst(o.net_st, rate)}</td></tr>`;
+  const illus = [22, 24, 32, 35, 37].map(r => `<tr><td class="l">${r}%</td><td>${taxEst(a.net_st, r)}</td><td>${taxEst(b.net_st, r)}</td><td>${taxEst(t.if_liquidated_2027_net_st, r)}</td></tr>`).join('');
+  const lots = (t.open_lots || []).map(l => `<tr><td class="l"><b>${esc(l.ticker)}</b></td><td>${dShort(l.acquired)}</td><td>${fmt(l.shares, 4)}</td><td>${usd(l.basis)}</td><td>${l.wash_adj ? usd(l.wash_adj) : '—'}</td><td>${usd(l.value)}</td><td>${sgnUsd(l.unrealized)}</td><td>${l.days}d</td></tr>`).join('');
+  const washes = (t.washes || []).map(w => `<li><b>${esc(w.ticker)}</b>: loss sale ${dShort(w.loss_sale)}, repurchase ${dShort(w.replacement)}; ${usd(w.disallowed)} disallowed, added to the new lot's basis</li>`).join('');
+  const openW = (t.open_wash_windows || []).map(w => `<li><b>${esc(w.ticker)}</b> sold at a ${usd(Math.abs(w.loss))} loss on ${dShort(w.sold)}: buying it back before ${dShort(w.window_closes)} would make it a wash sale</li>`).join('');
+  return `<h3 class="simsec" id="simTax">Tax: short-term gains exposure <span class="tag warn" title="Estimates only. Not tax advice.">estimate, confirm with CPA</span></h3>
+  <p class="small">Lot-level FIFO. Every lot is held under a year by Mar 31, 2027, so all gains and losses are <b>short-term</b> (taxed as ordinary income). Sales through Dec 31, 2026 fall in the 2026 tax year; later sales in 2027.</p>
+  <div class="simgrid">
+    <div class="card"><h3>Realized ST, 2026</h3><div class="big">${sgnUsd(a.net_st)}</div><div class="small">${a.sales || 0} lot sales</div></div>
+    <div class="card"><h3>Realized ST, 2027</h3><div class="big">${sgnUsd(b.net_st)}</div><div class="small">${b.sales || 0} lot sales</div></div>
+    <div class="card"><h3>Unrealized ST</h3><div class="big">${sgnUsd(t.unrealized_st)}</div><div class="small">open lots at last price</div></div>
+    <div class="card"><h3>2027 if all sold now</h3><div class="big">${sgnUsd(t.if_liquidated_2027_net_st)}</div><div class="small">realized 2027 + unrealized</div></div>
+  </div>
+  <div class="hrow" style="justify-content:flex-start;gap:8px;margin:4px 0 8px"><label for="taxRateIn" class="small">Your federal ordinary rate (stays on this device):</label>
+    <input id="taxRateIn" class="taxrate" type="number" min="0" max="60" step="0.1" placeholder="e.g. 32" value="${rate == null ? '' : rate}"><span class="small">%</span></div>
+  <div class="tablewrap"><table class="simt fit"><thead><tr><th class="l">Tax year</th><th>ST gains</th><th>ST losses</th><th title="Wash-sale losses moved into a replacement lot's basis">Disallowed</th><th>Net ST</th><th>Est. tax${rate == null ? '' : ' @ ' + rate + '%'}</th></tr></thead>
+  <tbody>${yrRow('2026', a)}${yrRow('2027', b)}</tbody></table></div>
+  <p class="small" style="margin-top:10px">Illustrative federal rates (no state tax, ignores your other income, NIIT and the $3,000 net-loss offset):</p>
+  <div class="tablewrap"><table class="simt"><thead><tr><th class="l">Rate</th><th>2026 net ST</th><th>2027 net ST</th><th>2027 if all sold</th></tr></thead><tbody>${illus}</tbody></table></div>
+  <p class="small">Wash sales: ${washes ? '' : 'none so far (the rules block repurchasing a loss sale within 31 days).'}</p>${washes ? `<ul class="small">${washes}</ul>` : ''}
+  ${openW ? `<p class="small">Open wash-sale windows:</p><ul class="small">${openW}</ul>` : ''}
+  ${lots ? `<div class="tablewrap"><table class="simt wide"><thead><tr><th class="l">Open lot</th><th>Bought</th><th>Shares</th><th>Basis</th><th>Wash adj.</th><th>Value</th><th>Unrealized</th><th>Held</th></tr></thead><tbody>${lots}</tbody></table></div>` : ''}
+  <p class="small">${esc(t.loss_limit_note || '')} Estimates only, not tax advice: confirm with your CPA.</p>`;
+}
+function renderSim() {
+  const s = SIM;
+  if (!s) { $('panel').innerHTML = '<p class="meta">Simulation data is not available yet.</p>'; return; }
+  const status = {'pre-market': ['Pre-market', 'hold'], live: ['Live', 'ok'], 'after-hours': ['After hours', 'few'], final: ['Final (frozen)', 'warn']}[s.status] || [s.status, 'few'];
+  const nc = s.next_checkpoint;
+  const head = `<div class="hrow" style="margin-bottom:8px"><div class="meta"><b>$1,000 paper portfolio</b> on blink v2 picks, Mon Dec 7, 2026 open → Wed Mar 31, 2027 close. Hypothetical: no real orders. <span class="tag ${status[1]}">${status[0]}</span></div>
+    <div class="meta"><span id="simCountdown">${countdownText()}</span>${nc ? ` · next checkpoint <b>${esc(nc.label)}</b>${nc.label.startsWith(dShort(nc.date)) ? '' : ' (' + dShort(nc.date) + ')'}, 4:00 PM ET close` : ''}</div></div>`;
+  let body = '';
+  if (s.status === 'pre-market') {
+    const rows = (s.planned || []).map(p => `<tr><td class="l"><b>${esc(p.ticker)}</b></td><td class="l">${esc(p.sector || '')}</td><td>#${p.u_rank}</td><td>${fmt(p.composite, 1)}</td><td>${p.last_close ? usd(p.last_close.close) : na}</td><td>${usd(p.alloc)}</td><td>${fmt(p.est_shares, 4)}</td><td>${p.next_earnings ? dShort(p.next_earnings) : '—'}</td><td class="l small">${esc(p.why)}</td></tr>`).join('');
+    body = `<div class="simgrid"><div class="card"><h3>Value</h3><div class="big">${usd(s.initial_cash)}</div><div class="small">all cash until the open</div></div>
+      <div class="card"><h3>SPY last close</h3><div class="big">${s.spy_last_close ? usd(s.spy_last_close.close) : na}</div><div class="small">${s.spy_last_close ? dShort(s.spy_last_close.date) : ''}</div></div>
+      <div class="card"><h3>First rebalance</h3><div class="big">${s.next_rebalance ? dShort(s.next_rebalance) : '—'}</div><div class="small">at the close</div></div></div>
+      <h3 class="simsec">Planned picks (buy at Monday's first trade after 9:30 AM ET)</h3>
+      <p class="small">Shown at the last close; the real fill is Monday's opening print plus 5 bps slippage.</p>
+      <div class="tablewrap"><table class="simt wide"><thead><tr><th class="l">Ticker</th><th class="l">Sector</th><th>Rank</th><th>Score</th><th>Last close</th><th>Buy</th><th>Est. shares</th><th>Next earnings</th><th class="l">Why</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  } else {
+    const vsSpy = s.spy_value != null ? s.value - s.spy_value : null;
+    const cps = (s.checkpoints || []).map(c => `<tr><td class="l">${esc(c.label)}</td><td>${dShort(c.date)}</td><td>${c.portfolio != null ? usd(c.portfolio) : '—'}</td><td>${c.portfolio != null ? pct2((c.portfolio / s.initial_cash - 1) * 100) : '—'}</td><td>${c.spy != null ? usd(c.spy) : '—'}</td><td class="hm">${c.spy != null ? pct2((c.spy / s.initial_cash - 1) * 100) : '—'}</td><td>${c.portfolio != null && c.spy != null ? sgnUsd(c.portfolio - c.spy) : '—'}</td><td class="hm">${c.sector_no1 != null ? usd(c.sector_no1) : '—'}</td><td class="small hm">${esc(c.status)}</td></tr>`).join('');
+    const hold = (s.holdings || []).map(h => `<tr><td class="l"><b>${esc(h.ticker)}</b></td><td class="l small hm">${esc(h.sector || '')}</td><td class="hm">${fmt(h.shares, 4)}</td><td>${usd(h.entry)}</td><td>${usd(h.last)}</td><td>${usd(h.value)}</td><td class="hm">${h.weight != null ? (h.weight * 100).toFixed(1) + '%' : na}</td><td>${sgnUsd(h.pnl)}</td><td>${pct2(h.pnl_pct)}</td></tr>`).join('');
+    const pend = (s.pending || []).map(p => `<li><b>${esc(p.side)} ${esc(p.ticker)}</b> at today's close (~${usd(p.amount)}): ${esc(p.reason)}</li>`).join('');
+    const trades = (s.trades || []).map(t => `<tr><td class="l">${fmtET(t.time).replace(/, \d{4}/, '')}</td><td class="l ${t.side === 'BUY' ? 'pos' : 'neg'}">${t.side}</td><td class="l"><b>${esc(t.ticker)}</b></td><td>${fmt(t.shares, 4)}</td><td title="${esc(t.source)}">${usd(t.fill)}${t.provisional ? ' <span class="tag few" title="official price not recorded yet">prov.</span>' : ''}</td><td>${usd(t.amount)}</td><td class="l small">${esc(t.reason)}</td></tr>`).join('');
+    const decs = (s.decisions || []).map(d => `<tr><td class="l">${dShort(d.date)}</td><td class="l">${d.missed ? '<span class="small">skipped: ' + esc(d.why || '') + '</span>' : (d.sells || []).map(x => `<b>${esc(x.ticker)}</b> <span class="small">(${esc(x.reason)})</span>`).join(', ') || '—'}</td><td class="l">${d.missed ? '' : (d.buys || []).map(x => `<b>${esc(x.ticker)}</b>`).join(', ') || '—'}</td><td class="small">${esc(d.decided_by || '')}</td></tr>`).join('');
+    body = `<div class="simgrid">
+      <div class="card"><h3>Value</h3><div class="big">${usd(s.value)}</div><div class="small">cash ${usd(s.cash)}</div></div>
+      <div class="card"><h3>P&amp;L</h3><div class="big">${sgnUsd(s.pnl)}</div><div class="small">${pct2(s.pnl_pct)}</div></div>
+      <div class="card"><h3>SPY buy-and-hold</h3><div class="big">${usd(s.spy_value)}</div><div class="small">${s.spy_value != null ? pct2((s.spy_value / s.initial_cash - 1) * 100) : ''} · you ${vsSpy == null ? '' : (vsSpy >= 0 ? 'lead' : 'trail') + ' by ' + usd(Math.abs(vsSpy))}</div></div>
+      <div class="card"><h3>Sector #1s (EW)</h3><div class="big">${usd(s.sector_no1_value)}</div><div class="small">${s.sector_no1_value != null ? pct2((s.sector_no1_value / s.initial_cash - 1) * 100) : ''}</div></div></div>
+      <p class="small">Marked ${fmtET(s.marks_as_of)} · next rebalance ${s.next_rebalance ? dShort(s.next_rebalance) + ' close' : 'none (final week)'} · slippage paid ${usd(s.slippage_total)}</p>
+      ${simCurve(s.curve)}
+      <h3 class="simsec">Checkpoints</h3>
+      <div class="tablewrap"><table class="simt wide fit"><thead><tr><th class="l">Checkpoint</th><th>Close</th><th>Portfolio</th><th>Return</th><th>SPY</th><th class="hm">SPY ret.</th><th>vs SPY</th><th class="hm">Sector #1s</th><th class="hm">Status</th></tr></thead><tbody>${cps}</tbody></table></div>
+      <h3 class="simsec">Holdings</h3>${pend ? `<p class="small">Pending at today's close:</p><ul class="small">${pend}</ul>` : ''}
+      <div class="tablewrap"><table class="simt wide fit"><thead><tr><th class="l">Ticker</th><th class="l hm">Sector</th><th class="hm">Shares</th><th title="Average cost per share incl. slippage">Entry</th><th>Last</th><th>Value</th><th class="hm">Weight</th><th>P&amp;L</th><th>%</th></tr></thead><tbody>${hold || '<tr><td colspan="9" class="l small">No positions.</td></tr>'}</tbody></table></div>
+      ${simTax(s.tax)}
+      <h3 class="simsec">Trade log</h3>
+      <div class="tablewrap"><table class="simt wide"><thead><tr><th class="l">Time (ET)</th><th class="l">Side</th><th class="l">Ticker</th><th>Shares</th><th title="Fill price before slippage (hover for source)">Price</th><th>Amount</th><th class="l">Why</th></tr></thead><tbody>${trades}</tbody></table></div>
+      ${decs ? `<h3 class="simsec">Weekly decisions</h3><div class="tablewrap"><table class="simt wide"><thead><tr><th class="l">Week of</th><th class="l">Sell</th><th class="l">Buy</th><th>By</th></tr></thead><tbody>${decs}</tbody></table></div>` : ''}`;
+  }
+  const rules = (s.rules_text || []).map(r => `<li>${esc(r)}</li>`).join('');
+  body += `${s.status === 'pre-market' ? simTax(s.tax) : ''}<h3 class="simsec">Frozen rules</h3>
+    <p class="small">Frozen ${fmtET(s.strategy_created_at)} (before Monday's open) from rankings of ${fmtET(s.rankings_generated_at)}. Fingerprint <code>${esc((s.strategy_sha256 || '').slice(0, 16))}</code>: it cannot change without the sim refusing to run.</p>
+    <ol class="simrules small">${rules}</ol>
+    <h3 class="simsec">Caveats</h3><ul class="simrules small">${(s.caveats || []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>`;
+  $('panel').innerHTML = head + body;
+  const inp = $('taxRateIn');
+  if (inp) inp.onchange = () => { const v = parseFloat(inp.value); if (Number.isFinite(v) && v >= 0 && v <= 60) localStorage.setItem('blinkTaxRate', String(v)); else localStorage.removeItem('blinkTaxRate'); renderSim(); };
+}
+setInterval(() => { const e = $('simCountdown'); if (e) e.textContent = countdownText(); }, 30000);
+
 /* ---------- password-protected build: key comes from the login page (localStorage if "remember me", else sessionStorage) ---------- */
 const KEY_NAME = 'blinkKeyV1';
 function lock() { localStorage.removeItem(KEY_NAME); sessionStorage.removeItem(KEY_NAME); location.reload(); }
@@ -480,6 +606,7 @@ async function loadData() {
   try { const r = await get('rankings.json'); DATA = r.json; netOk = !r.fromCache; }
   catch (e) { netOk = false; if (!DATA) DATA = INLINE; }
   try { const v = await get('volume.json'); VOL = v.json; } catch (e) {}
+  try { const m = await get('sim.json'); if (m.json && m.json.start) SIM = m.json; } catch (e) {}
   if (!VOL) VOL = INLINE_VOLUME;
   if (!DATA) { $('panel').innerHTML = '<p class="meta">No rankings yet. Run <code>python -m screener run</code>.</p>'; return; }
   renderMeta(); render(); renderIntro();

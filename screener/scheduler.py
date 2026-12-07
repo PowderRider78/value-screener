@@ -218,6 +218,16 @@ class Runner:
             self.lock.release()
         self.last = rec
         self._append_history(rec)
+        # Paper-trading sim: record anything now due (fallback writer; Actions usually gets there first) + sim.json
+        try:
+            from .sim import step as sim_step
+            _out, changes = sim_step(role="box")
+            if changes:
+                rlog.info("SIM %s", "; ".join(changes))
+        except SystemExit as e:
+            rlog.warning("SIM stopped: %s", e)
+        except Exception:
+            rlog.exception("SIM error")
         # After an in-window cycle, keep GitHub Pages fresh if Actions did not start on its own.
         try:
             from .pages_fallback import maybe_dispatch

@@ -3,7 +3,7 @@
 The site is PASSWORD-PROTECTED. What gets published:
   index.html       tiny login page (no data, no tickers); decrypts app.enc in the browser with WebCrypto
   app.enc          the dashboard HTML/JS, AES-256-GCM encrypted
-  rankings.enc, volume.enc   the data, same key (the page decrypts them after unlock)
+  rankings.enc, volume.enc, sim.enc   the data, same key (the page decrypts them after unlock)
   sw.js, manifest.webmanifest, icons/   generic PWA shell (no data)
 Plaintext rankings/volume JSON, the CSVs and the inline-data dashboard.html are NOT published.
 All URLs are relative, so the same files work at https://<user>.github.io/<repo>/ .
@@ -15,9 +15,9 @@ from pathlib import Path
 from .config import OUTPUT_DIR
 from . import vault
 
-DATA_FILES = ["rankings.json", "volume.json"]          # published only as .enc
+DATA_FILES = ["rankings.json", "volume.json", "sim.json"]          # published only as .enc
 WEB_DIR = Path(__file__).resolve().parent / "web"
-ALLOWED = {"index.html", "app.enc", "rankings.enc", "volume.enc", "sw.js", "manifest.webmanifest", ".nojekyll"}
+ALLOWED = {"index.html", "app.enc", "rankings.enc", "volume.enc", "sim.enc", "sw.js", "manifest.webmanifest", ".nojekyll"}
 
 
 def build_site(out=OUTPUT_DIR, dest="site", password=None):
@@ -66,7 +66,7 @@ def verify_protected(dest):
                    if p.is_file() and p.relative_to(dest).parts[0] != "icons" and str(p.relative_to(dest)) not in ALLOWED)
     if extra:
         raise SystemExit(f"unexpected files in published site (possible plaintext): {extra}")
-    markers = [b"composite", b'"ticker"', b"sector_rank", b"analyst_target", b"price_to_book", b"Sandisk", b"SNDK"]
+    markers = [b"composite", b'"ticker"', b"sector_rank", b"analyst_target", b"price_to_book", b"Sandisk", b"SNDK", b"initial_picks", b"open_lots", b"strategy_sha256", b"rules_text"]
     for p in dest.rglob("*"):
         if p.is_file() and p.suffix not in (".png", ".ico"):
             blob = p.read_bytes()

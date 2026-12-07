@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write     # the paper-trading sim commits its encrypted state (sim/state.enc) when a decision or fill is due
   pages: write
   id-token: write
   actions: write      # lets the chain job dispatch the next run with the built-in token
@@ -56,6 +56,7 @@ jobs:
             output/volume.json
             state/prev_top5.json
             state/prev_top5_v2.json
+            output/sim.json
           key: screener-cache-${{ github.run_id }}
           restore-keys: |
             screener-cache-
@@ -89,6 +90,18 @@ jobs:
           if scored < 0.9 * n:
               sys.exit(f"only {scored}/{n} scored - not deploying, last good site stays live")
           PY
+
+      # Paper-trading sim ($1,000, Dec 7 2026 open -> Mar 31 2027 close). Records entry fills, the weekly decision (from
+      # these rankings, in the 30 min before the close) and close fills into the encrypted sim/state.enc on main, then
+      # writes output/sim.json (published only as sim.enc). A failure here never blocks the dashboard deploy.
+      - name: Paper-trading sim
+        if: steps.guard.outputs.go == 'true'
+        continue-on-error: true
+        env:
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          GIT_AUTHOR_NAME: blink-sim (actions)
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python -m screener sim step --role actions
 
       # The published site is password-protected: the app and every data file are AES-GCM encrypted with a key
       # derived from the DASHBOARD_PASSWORD secret (repo Settings -> Secrets). The build fails, and nothing

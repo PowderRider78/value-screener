@@ -1,14 +1,14 @@
 /* Value Screener service worker.
    - precaches the app shell (HTML, manifest, icons)
-   - rankings / volume / history (.json or .enc) and app.enc: network-first (cache only when the network is unreachable, flagged X-SW-Cache)
+   - rankings / volume / history / sim (.json or .enc) and app.enc: network-first (cache only when the network is unreachable, flagged X-SW-Cache)
    - navigations: network-first, falling back to cached shell (offline)
    - /api/* and ?probe requests: network only */
-const VERSION = 'vs-shell-v14';
+const VERSION = 'vs-shell-v15';
 const DATA_CACHE = 'vs-data-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png',
                './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 // plaintext names (box server) and encrypted names (password-protected Pages build); whichever exists is cached
-const DATA = ['./app.enc', './rankings.enc', './volume.enc', './rankings.json', './volume.json'];
+const DATA = ['./app.enc', './rankings.enc', './volume.enc', './sim.enc', './rankings.json', './volume.json', './sim.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -58,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/api/') || url.searchParams.has('probe')) return; // network only
-  if (/\/(rankings|volume|history)\.(json|enc)$|\/app\.enc$/.test(url.pathname)) {
+  if (/\/(rankings|volume|history|sim)\.(json|enc)$|\/app\.enc$/.test(url.pathname)) {
     event.respondWith(networkFirst(req));
     return;
   }
